@@ -4,6 +4,8 @@
 <title>tiktool</title>
 <link rel="stylesheet" href="style.css">
 <h1>tiktool<span>.</span></h1>
+<nav><button id="favourites" aria-pressed="true">Favourites</button><button id="follow">Follow-back</button></nav>
+<div id="unsaveView">
 <header id="profile">Open your TikTok profile</header>
 <p id="status" role="status">Ready</p>
 <div id="stats"></div>
@@ -23,6 +25,12 @@
 <p id="recent"></p>
 <section><button id="export">Export CSV</button><button id="clear">Clear history</button></section>
 </details>
+</div>
+<div id="followView" hidden>
+<p role="status" id="comparison"></p>
+<section><button id="scan">Scan lists</button><button id="download" disabled>Export CSV</button></section>
+<div id="groups"></div>
+</div>
 <footer><a href="https://qbaman.xyz/" target="_blank" rel="noopener noreferrer">by aman</a></footer>
 <script src="popup.js"></script>
 </html>

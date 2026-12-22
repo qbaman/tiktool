@@ -87,9 +87,12 @@ el('export').onclick = async () => {
   const columns = ['time', 'account', 'creator', 'url', 'result']
   const lines = rows.map(([, row]) => columns.map(key =>
     '"' + row[key].replaceAll('"', '""') + '"').join(','))
+  download([columns.join(','), ...lines].join('\r\n'), 'tiktool-history.csv')
+}
+function download(csv, filename) {
   const link = document.createElement('a')
-  link.href = URL.createObjectURL(new Blob([[columns.join(','), ...lines].join('\r\n')], {type: 'text/csv'}))
-  link.download = 'tiktool-history.csv'
+  link.href = URL.createObjectURL(new Blob([csv], {type: 'text/csv'}))
+  link.download = filename
   link.click()
   setTimeout(() => URL.revokeObjectURL(link.href), 5000)
 }
@@ -115,3 +118,59 @@ el('resume').onclick = async () => {
   const result = await send({action: 'resume', count, revision: paused.revision, fromTop: !!paused.missing})
   if (result?.error) alert(result.error)
 }
+const followView = el('followView')
+function selectView(showFollow) {
+  followView.hidden = !showFollow
+  el('unsaveView').hidden = showFollow
+  el('favourites').setAttribute('aria-pressed', !showFollow)
+  el('follow').setAttribute('aria-pressed', showFollow)
+  chrome.storage.local.set({showFollow})
+}
+el('favourites').onclick = () => selectView(false)
+el('follow').onclick = () => selectView(true)
+chrome.storage.local.get('showFollow').then(({showFollow}) => selectView(!!showFollow))
+
+let comparison
+async function showComparison() {
+  const {follow, state} = await chrome.storage.local.get(['follow', 'state'])
+  const busy = Date.now() - follow?.busy < 35000
+  el('scan').disabled = busy || !!state && !['finished', 'stopped'].includes(state.phase)
+  el('comparison').textContent = follow?.busy && !busy ? 'Incomplete · scan interrupted' :
+    follow?.status || 'Open your own profile to compare both lists.'
+  comparison = follow?.groups
+  el('download').disabled = !comparison
+  el('groups').replaceChildren()
+  for (const [name, handles] of Object.entries(comparison || {})) {
+    const box = document.createElement('details')
+    const summary = document.createElement('summary')
+    summary.textContent = name + ' · ' + handles.length
+    const people = document.createElement('div')
+    people.className = 'people'
+    for (const handle of handles.sort()) {
+      const link = document.createElement('a')
+      link.textContent = '@' + handle
+      link.href = 'https://www.tiktok.com/@' + handle
+      link.target = '_blank'
+      link.rel = 'noopener noreferrer'
+      people.append(link)
+    }
+    box.append(summary, people)
+    el('groups').append(box)
+  }
+}
+el('scan').onclick = async () => {
+  await refresh()
+  try { await send('compare') }
+  catch { el('comparison').textContent = 'Refresh your TikTok profile and retry.' }
+}
+el('download').onclick = () => {
+  if (!comparison) return
+  const rows = ['group,handle,url']
+  for (const [name, handles] of Object.entries(comparison))
+    for (const h of handles) rows.push(name + ',' + h + ',https://www.tiktok.com/@' + h)
+  download(rows.join('\r\n'), 'tiktool-follow-back.csv')
+}
+showComparison()
+chrome.storage.onChanged.addListener(changes => {
+  if (changes.follow || changes.state) showComparison()
+})

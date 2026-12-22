@@ -17,7 +17,8 @@ async function begin(request) {
   const {handle, count} = profile()
   if (!handle || count == null || !count || handle !== request.handle || count !== request.count)
     throw Error('Profile or count changed. Reopen Favourites → Posts.')
-  const {state: prior} = await local.get('state')
+  const {state: prior, follow} = await local.get(['state', 'follow'])
+  if (Date.now() - follow?.busy < 35000) throw Error('Finish the Follow-back scan first.')
   if (prior && !['finished', 'stopped'].includes(prior.phase)) throw Error('Stop the current session first.')
   const owner = await tabKey
   state = {owner, handle, count, marker: request.marker, revision: prior?.revision, settings: request.settings, done: 0, started: Date.now(), limit: request.limit, skipped: []}
