@@ -21,15 +21,17 @@ refresh()
 async function start(test) {
   const {handle, count} = await refresh()
   if (!count) return el('status').textContent = 'Open Favourites → Posts with an exact count.'
+  const marker = el('marker').value.trim()
+  if (!/^\d{1,25}$/.test(marker)) return el('status').textContent = 'Enter a video ID.'
   const settings = Object.fromEntries(fields.map(id => [id, Number(el(id).value)]))
   if (Object.values(settings).some(n => !Number.isSafeInteger(n) || n < 1 || n > 86400)
     || settings.low > settings.high || settings.restMin > settings.restMax)
     return el('status').textContent = 'Use positive whole numbers and ordered ranges.'
-  await chrome.storage.local.set({settings})
+  await chrome.storage.local.set({settings, marker})
   const limit = Math.min(count, test ? 10 : settings.cap)
   if (!confirm('@' + handle + ' has ' + count + ' favourite posts. Remove up to ' + limit +
     '? Unsaving is irreversible. Test 10 is recommended first.')) return
-  const result = await send({action: 'begin', handle, count, limit, settings})
+  const result = await send({action: 'begin', handle, count, limit, settings, marker})
   if (result?.error) el('status').textContent = result.error
 }
 el('test').onclick = () => start(true)
@@ -45,7 +47,8 @@ async function render() {
 chrome.storage.onChanged.addListener(render)
 render()
 const fields = ['low', 'high', 'every', 'restMin', 'restMax', 'cap']
-chrome.storage.local.get('settings').then(({settings}) => {
+chrome.storage.local.get(['settings', 'marker', 'state']).then(({settings, marker, state}) => {
+  if (marker) el('marker').value = state?.phase === 'finished' && state.following ? state.following : marker
   if (settings) for (const id of fields) el(id).value = settings[id]
 })
 function running(s) {

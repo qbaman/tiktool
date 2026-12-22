@@ -18,7 +18,7 @@ async function begin(request) {
   const {state: prior} = await local.get('state')
   if (prior && !['finished', 'stopped'].includes(prior.phase)) throw Error('Stop the current session first.')
   const owner = await tabKey
-  state = {owner, handle, count, revision: prior?.revision, settings: request.settings, done: 0, started: Date.now(), limit: request.limit, skipped: []}
+  state = {owner, handle, count, marker: request.marker, revision: prior?.revision, settings: request.settings, done: 0, started: Date.now(), limit: request.limit, skipped: []}
   if (warning()) throw Error(warning())
   state.verified = 0
   await save('Reading Favourites', 'reading')
@@ -27,9 +27,37 @@ async function begin(request) {
 }
 
 async function prepare() {
-  const items = grid()
-  state.queue = items.map(({link, ...item}) => item)
-  if (!items.length) return pause('No visible Favourites posts.')
+  const {posts} = profile()
+  if (!posts || warning()) return pause(warning() || 'Open Favourites → Posts.')
+  posts.click()
+  window.scrollTo(0, 0)
+  await wait(1200)
+  const seen = new Map()
+  let stale = 0
+  let start = -1
+  while (stale < 4 && seen.size < state.count) {
+    if (warning() || profile().handle !== state.handle || profile().count !== state.count)
+      return pause(warning() || 'Profile or count changed during scan.')
+    const size = seen.size
+    const items = grid()
+    for (const {link, ...item} of items) {
+      if (seen.has(item.id)) continue
+      if (item.id === state.marker || (!state.marker && !seen.size)) start = seen.size
+      seen.set(item.id, item)
+    }
+    if (start >= 0 && seen.size - start >= state.limit + 1) break
+    stale = seen.size === size ? stale + 1 : 0
+    await save('Scanning Favourites · ' + seen.size + ' found')
+    items.at(-1)?.link.scrollIntoView({block: 'center'})
+    window.scrollBy(0, innerHeight)
+    await wait(1200)
+  }
+  if (!seen.size) return pause('No visible Favourites posts.')
+  if (start < 0) {
+    state.missing = true
+    return pause('Marker not found. Resume to confirm starting from the top or stop.')
+  }
+  state.queue = [...seen.values()].slice(start)
   await next()
 }
 
@@ -42,6 +70,7 @@ async function next() {
   }
   if (warning()) return pause(warning())
   const item = state.queue.shift()
+  state.following = state.queue[0]?.id
   state.item = item
   if (item.kind === 'photo') return skip('Photo')
   await save('Opening video', 'video')
