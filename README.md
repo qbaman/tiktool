@@ -18,7 +18,7 @@ A local Chrome extension for testing TikTok bookmark removal and comparing your 
 3. Click **Load unpacked** and choose the cloned `tiktool` folder containing `manifest.json`. No build step is needed.
 4. Pin tiktool. Sign in directly at [TikTok](https://www.tiktok.com/) and refresh the tab after installing. The current page reader expects English labels.
 
-For updates, replace the files in the loaded extension folder with this repository's latest `main` or download the current ZIP, then click Reload on the extension card. This build identifies as v0.1.3. Chrome may require you to re-enable the extension and accept the debugger permission. Stop any session left over from the previous version.
+For updates, replace the files in the loaded extension folder with this repository's latest `main` or download the current ZIP, then click Reload on the extension card. This build identifies as v0.1.4. Chrome may require you to re-enable the extension and accept the debugger permission. Stop any session left over from the previous version.
 
 ## Input choice
 
@@ -28,7 +28,7 @@ For updates, replace the files in the loaded extension folder with this reposito
 | Chrome debugger (selected for testing) | Uses the signed-in tab and Chrome DevTools Protocol (CDP) without another process. Chrome grants broad debugging power and can show a banner. |
 | Local Playwright with CDP | Adds a companion process, dependencies and a persistent automation profile with a separate sign-in. It offers no established persistence advantage here. |
 
-The worker checks the focused window before attaching, then checks that the active tab and content document are on the queued TikTok video by origin and path. Query and fragment changes are allowed. It attaches for one mouse press and release via `Input.dispatchMouseEvent`, then detaches. A mouse target can be checked against the visible yellow bookmark. Keyboard events depend on focus and TikTok shortcuts. A moving page can still change between the check and the press. Keep the tab in front and close DevTools during the run.
+The worker checks that the active tab and content document are on the queued TikTok video by origin and path. Query and fragment changes are allowed. The Chrome window can be unfocused, but TikTok must remain the active tab. It attaches for one mouse press and release via `Input.dispatchMouseEvent`, then detaches. A mouse target can be checked against the visible yellow bookmark. Keyboard events depend on focus and TikTok shortcuts. A moving page can still change between the check and the press. Debugger attachment errors appear in the item diagnostics.
 
 The content script requires an `isTrusted` click on the bookmark and a white icon. These are local observations. Only the fresh Favourites → Posts count can unlock Start for that account. A new Test 10 clears the previous pass. Input failure pauses the run with no fallback click.
 
@@ -48,7 +48,7 @@ The content script requires an `isTrusted` click on the bookmark and a white ico
 - Photos, unavailable videos, already white bookmarks and unrecognised controls are logged with each URL, exact reason and diagnostic. The video item list appears in the popup and History, and CSV includes the diagnostic column. The bookmark control lookup waits 10 seconds. An uncertain click pauses the run. A scan can end early if the grid stops loading or contains skipped items.
 - Defaults are 3–7 seconds between removals, a 60–120 second break every 100 and a cap of 250 per Start. Page loads add time. TikTok may still rate-limit activity.
 - Every 50 removals and at completion, tiktool returns to the profile and compares the exact Posts total with the starting total minus observed removals. A mismatch pauses the run. A matching total verifies the batch in aggregate. It cannot prove each individual URL was removed.
-- **Pause** keeps the queue. **Stop** ends the session. Neither undoes an in-flight click. After a restart or pause, reopen your own Favourites → Posts and choose **Resume**. The account and count must match. An interrupted item is skipped for manual review. A completed run suggests the next queued ID when available.
+- **Pause** keeps the queue. **Stop** ends the session. Neither undoes an in-flight click. After a restart or pause, choose **Resume**. If TikTok is on a video page, tiktool returns to the saved account profile and Favourites, then checks the exact Posts count before continuing. The count must match the expected total. An interrupted item is skipped for manual review. A completed run suggests the next queued ID when available.
 - A hidden tab, a detected slow-down warning, CAPTCHA or slider challenge pauses the run. Handle it yourself in TikTok. The extension cannot solve challenges. A changed TikTok layout can prevent detection. Stop if anything looks wrong.
 
 ## History
