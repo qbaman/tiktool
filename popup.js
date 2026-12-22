@@ -64,3 +64,32 @@ el('start').onclick = () => start(false)
 el('pause').onclick = () => control('paused')
 el('stop').onclick = () => control('stopped')
 setInterval(render, 1000)
+async function historyRows() {
+  const data = await chrome.storage.local.get(null)
+  return Object.entries(data).filter(([key]) => key.startsWith('history:'))
+    .sort((a, b) => b[1].time.localeCompare(a[1].time))
+}
+el('recent').parentElement.ontoggle = async () => {
+  const rows = await historyRows()
+  el('recent').textContent = rows.length ? rows.length + ' entries · Latest: ' +
+    rows[0][1].result + ' · ' + rows[0][1].url : 'No entries yet.'
+}
+el('export').onclick = async () => {
+  const rows = await historyRows()
+  const columns = ['time', 'account', 'creator', 'url', 'result']
+  const lines = rows.map(([, row]) => columns.map(key =>
+    '"' + row[key].replaceAll('"', '""') + '"').join(','))
+  const link = document.createElement('a')
+  link.href = URL.createObjectURL(new Blob([[columns.join(','), ...lines].join('\r\n')], {type: 'text/csv'}))
+  link.download = 'tiktool-history.csv'
+  link.click()
+  setTimeout(() => URL.revokeObjectURL(link.href), 5000)
+}
+el('clear').onclick = async () => {
+  const {state} = await chrome.storage.local.get('state')
+  if (state && !['finished', 'stopped'].includes(state.phase))
+    return el('recent').textContent = 'Stop the session before clearing history.'
+  if (!confirm('Permanently clear all history? Export your CSV first.')) return
+  await chrome.storage.local.remove((await historyRows()).map(([key]) => key))
+  el('recent').textContent = 'History cleared.'
+}

@@ -72,12 +72,19 @@ async function next() {
   const item = state.queue.shift()
   state.following = state.queue[0]?.id
   state.item = item
+  state.entry = 'history:' + crypto.randomUUID()
+  state.time = new Date().toISOString()
   if (item.kind === 'photo') return skip('Photo')
   await save('Opening video', 'video')
   location.assign(item.url)
 }
 
+async function record(result) {
+  const {url, creator} = state.item
+  await local.set({[state.entry]: {url, creator, time: state.time, result, account: state.handle}})
+}
 async function skip(reason) {
+  await record(reason)
   state.skipped.push({url: state.item.url, reason})
   await save(reason, 'delay')
   await wait(3000)
@@ -96,9 +103,15 @@ async function video() {
   if ((await local.get('state')).state.revision !== state.revision) return
   if (warning() || bookmark(id).icon !== current.icon || !bookmark(id).saved)
     return pause(warning() || 'Viewer changed.')
+  state.time = new Date().toISOString()
+  await record('Attempt pending')
+  if (warning() || !bookmark(id).saved || (await local.get('state')).state.revision !== state.revision) return pause('Interrupted before click.')
+  if (bookmark(id).icon !== current.icon || !bookmark(id).saved || warning()) return pause('Viewer changed.')
   current.icon.click()
   if (!await until(() => bookmark(id).saved === false || warning()) || warning())
     return pause(warning() || 'Bookmark change unconfirmed. Check Favourites.')
+  await record('White bookmark · count pending')
+  ;(state.batch ??= []).push(state.entry)
   state.done++
   await save('Unsaved', 'delay')
   const {low, high, every, restMin, restMax} = state.settings
@@ -143,6 +156,12 @@ async function checkCount() {
   const expected = state.count - state.done
   if (handle !== state.handle || count !== expected)
     return pause('Count check failed. Expected ' + expected + ', saw ' + (count ?? 'unknown') + '. Check for reverted saves.')
+  if (state.batch?.length) {
+    const rows = await local.get(state.batch)
+    for (const row of Object.values(rows)) row.result = 'Unsaved · batch count verified'
+    await local.set(rows)
+    state.batch = []
+  }
   state.verified = state.done
   if (state.done >= state.limit || !state.queue.length)
     return save('Finished · ' + state.done + ' verified · ' + count + ' remaining', 'finished')
