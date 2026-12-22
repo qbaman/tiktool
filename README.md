@@ -18,7 +18,7 @@ A local Chrome extension for testing TikTok bookmark removal and comparing your 
 3. Click **Load unpacked** and choose the cloned `tiktool` folder containing `manifest.json`. No build step is needed.
 4. Pin tiktool. Sign in directly at [TikTok](https://www.tiktok.com/) and refresh the tab after installing. The current page reader expects English labels.
 
-For updates, replace the files in the loaded extension folder with this repository's latest `main` or download the current ZIP, then click Reload on the extension card. This build identifies as v0.1.1. Chrome may require you to re-enable the extension and accept the debugger permission. Stop any session left over from the previous version.
+For updates, replace the files in the loaded extension folder with this repository's latest `main` or download the current ZIP, then click Reload on the extension card. This build identifies as v0.1.3. Chrome may require you to re-enable the extension and accept the debugger permission. Stop any session left over from the previous version.
 
 ## Input choice
 
@@ -28,7 +28,7 @@ For updates, replace the files in the loaded extension folder with this reposito
 | Chrome debugger (selected for testing) | Uses the signed-in tab and Chrome DevTools Protocol (CDP) without another process. Chrome grants broad debugging power and can show a banner. |
 | Local Playwright with CDP | Adds a companion process, dependencies and a persistent automation profile with a separate sign-in. It offers no established persistence advantage here. |
 
-The worker attaches for one mouse press and release via `Input.dispatchMouseEvent`, then detaches. A mouse target can be checked against the visible yellow bookmark. Keyboard events depend on focus and TikTok shortcuts. The extension checks the active tab, document, queued video and hit target before dispatch. A moving page can still change between the check and the press. Keep the tab in front and close DevTools during the run.
+The worker checks the focused window before attaching, then checks that the active tab and content document are on the queued TikTok video by origin and path. Query and fragment changes are allowed. It attaches for one mouse press and release via `Input.dispatchMouseEvent`, then detaches. A mouse target can be checked against the visible yellow bookmark. Keyboard events depend on focus and TikTok shortcuts. A moving page can still change between the check and the press. Keep the tab in front and close DevTools during the run.
 
 The content script requires an `isTrusted` click on the bookmark and a white icon. These are local observations. Only the fresh Favourites → Posts count can unlock Start for that account. A new Test 10 clears the previous pass. Input failure pauses the run with no fallback click.
 
