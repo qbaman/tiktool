@@ -69,6 +69,28 @@ async function render() {
   const pace = seconds ? Math.round(3600 * state.done / seconds) : 0
   el('stats').textContent = (state.verified || 0) + ' verified · ' + (state.done - (state.verified || 0)) + ' pending · ' + (state.skippedCount ?? state.skipped.length) + ' skipped · ' +
     Math.floor(seconds / 60) + 'm ' + seconds % 60 + 's · ' + pace + '/h'
+  const itemLog = el('itemLog')
+  itemLog.replaceChildren()
+  const items = state.items || []
+  if (!items.length) {
+    const empty = document.createElement('p')
+    empty.textContent = 'No video items recorded yet.'
+    itemLog.append(empty)
+  }
+  for (const item of items.slice(-12).reverse()) {
+    const row = document.createElement('article')
+    const title = document.createElement('strong')
+    title.textContent = '@' + (item.creator || 'unknown') + ' · ' + item.id + ' · ' + item.result
+    const url = document.createElement('a')
+    url.href = item.url
+    url.target = '_blank'
+    url.rel = 'noopener noreferrer'
+    url.textContent = item.url
+    const diagnostic = document.createElement('div')
+    diagnostic.textContent = item.diagnostic || ''
+    row.append(title, url, diagnostic)
+    itemLog.append(row)
+  }
 }
 chrome.storage.onChanged.addListener(render)
 render()
@@ -102,12 +124,28 @@ el('recent').parentElement.ontoggle = async () => {
   const rows = await historyRows()
   el('recent').textContent = rows.length ? rows.length + ' entries · Latest: ' +
     rows[0][1].result + ' · ' + rows[0][1].url : 'No entries yet.'
+  const historyRowsView = el('historyRows')
+  historyRowsView.replaceChildren()
+  for (const [, item] of rows.slice(0, 20)) {
+    const row = document.createElement('article')
+    const title = document.createElement('strong')
+    title.textContent = item.time + ' · ' + item.result
+    const url = document.createElement('a')
+    url.href = item.url
+    url.target = '_blank'
+    url.rel = 'noopener noreferrer'
+    url.textContent = item.url
+    const diagnosis = document.createElement('div')
+    diagnosis.textContent = item.diagnostic || ''
+    row.append(title, url, diagnosis)
+    historyRowsView.append(row)
+  }
 }
 el('export').onclick = async () => {
   const rows = await historyRows()
-  const columns = ['time', 'account', 'creator', 'url', 'result']
+  const columns = ['time', 'account', 'creator', 'url', 'result', 'diagnostic']
   const lines = rows.map(([, row]) => columns.map(key =>
-    '"' + row[key].replaceAll('"', '""') + '"').join(','))
+    '"' + String(row[key] ?? '').replaceAll('"', '""') + '"').join(','))
   download([columns.join(','), ...lines].join('\r\n'), 'tiktool-history.csv')
 }
 function download(csv, filename) {

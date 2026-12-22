@@ -17,6 +17,10 @@
 <p id="status" role="status">Idle</p>
 <div id="gate"></div>
 <div id="stats"></div>
+<details id="itemDetails" open>
+<summary>Items in this session</summary>
+<div id="itemLog"></div>
+</details>
 <section>
 <button id="test">Test 10</button><button id="start" disabled>Start</button>
 <button id="pause">Pause</button><button id="stop">Stop</button>
@@ -31,6 +35,7 @@
 </details>
 <details><summary>History</summary>
 <p id="recent"></p>
+<div id="historyRows"></div>
 <section><button id="export">Export CSV</button><button id="clear">Clear history</button></section>
 </details>
 </div>
@@ -42,6 +47,6 @@
 <p id="friendsHint"></p><button id="observe">Watch list paths</button>
 </details>
 </div>
-<footer>Reader 2 · <a href="https://qbaman.xyz/" target="_blank" rel="noopener noreferrer">by aman</a></footer>
+<footer>v0.1.1 · <a href="https://qbaman.xyz/" target="_blank" rel="noopener noreferrer">by aman</a></footer>
 <script src="popup.js"></script>
 </html>
