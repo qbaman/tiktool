@@ -18,7 +18,7 @@ A local Chrome extension for testing TikTok bookmark removal and comparing your 
 3. Click **Load unpacked** and choose the cloned `tiktool` folder containing `manifest.json`. No build step is needed.
 4. Pin tiktool. Sign in directly at [TikTok](https://www.tiktok.com/) and refresh the tab after installing. The current page reader expects English labels.
 
-For updates run `git pull --ff-only` inside the clone, click Reload on the extension card, then refresh TikTok. Chrome may require you to re-enable the extension and accept the debugger permission. Stop any session left over from the previous version.
+For updates, replace the files in the loaded extension folder with this repository's latest `main` or download the current ZIP, then click Reload on the extension card. This build identifies as v0.1.1. Chrome may require you to re-enable the extension and accept the debugger permission. Stop any session left over from the previous version.
 
 ## Input choice
 
@@ -45,7 +45,7 @@ The content script requires an `isTrusted` click on the bookmark and a white ico
 ## How sessions work
 
 - The extension queues links in grid order. It opens the requested video, checks the ID and a yellow bookmark, clicks once and waits for white. It tries ArrowDown where available and loads the exact queued URL for the next check.
-- Photos, unavailable videos, already white bookmarks and unrecognised controls are logged as skips. The bookmark lookup times out after 10 seconds. An uncertain click pauses the run. A scan can end early if the grid stops loading or contains skipped items.
+- Photos, unavailable videos, already white bookmarks and unrecognised controls are logged with each URL, exact reason and diagnostic. The video item list appears in the popup and History, and CSV includes the diagnostic column. The bookmark control lookup waits 10 seconds. An uncertain click pauses the run. A scan can end early if the grid stops loading or contains skipped items.
 - Defaults are 3–7 seconds between removals, a 60–120 second break every 100 and a cap of 250 per Start. Page loads add time. TikTok may still rate-limit activity.
 - Every 50 removals and at completion, tiktool returns to the profile and compares the exact Posts total with the starting total minus observed removals. A mismatch pauses the run. A matching total verifies the batch in aggregate. It cannot prove each individual URL was removed.
 - **Pause** keeps the queue. **Stop** ends the session. Neither undoes an in-flight click. After a restart or pause, reopen your own Favourites → Posts and choose **Resume**. The account and count must match. An interrupted item is skipped for manual review. A completed run suggests the next queued ID when available.
@@ -53,7 +53,7 @@ The content script requires an `isTrusted` click on the bookmark and a white ico
 
 ## History
 
-Open **History → Export CSV** to keep the time, account, creator, URL and result of each recorded attempt. Pending rows need review. Export regularly and before clearing history or uninstalling. **Clear history** deletes local entries after confirmation. There is no remote backup.
+Open **Items in this session** to see each queued URL, current result and control diagnostic. Open **History** to review the latest recorded items, including why a bookmark control was missing or unreadable. **Export CSV** includes time, account, creator, URL, result and diagnostic. Pending rows need review. Export regularly and before clearing history or uninstalling. **Clear history** deletes local entries after confirmation. There is no remote backup.
 
 ## Follow-back
 
