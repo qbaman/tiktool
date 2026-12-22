@@ -17,11 +17,13 @@ async function begin(request) {
   const {handle, count} = profile()
   if (!handle || count == null || !count || handle !== request.handle || count !== request.count)
     throw Error('Profile or count changed. Reopen Favourites → Posts.')
-  const {state: prior, follow} = await local.get(['state', 'follow'])
+  const {state: prior, follow, passed} = await local.get(['state', 'follow', 'passed'])
   if (Date.now() - follow?.busy < 35000) throw Error('Finish the Follow-back scan first.')
   if (prior && !['finished', 'stopped'].includes(prior.phase)) throw Error('Stop the current session first.')
+  if (request.test ? count < 10 || request.limit !== 10 : passed !== handle)
+    throw Error('Start requires an exact Test 10 drop on this account.')
   const owner = await tabKey
-  state = {owner, handle, count, marker: request.marker, revision: prior?.revision, settings: request.settings, done: 0, started: Date.now(), limit: request.limit, skipped: []}
+  state = {owner, input: "cdp1", test: request.test, handle, count, marker: request.marker, revision: prior?.revision, settings: request.settings, done: 0, started: Date.now(), limit: request.limit, skipped: []}
   if (warning()) throw Error(warning())
   state.verified = 0
   await save('Reading Favourites', 'reading')
@@ -129,7 +131,7 @@ async function video() {
   await record('White bookmark · count pending')
   ;(state.batch ??= []).push(state.entry)
   state.done++
-  await save('Unsaved', 'delay')
+  await save('White bookmark · count pending', 'delay')
   const {low, high, every, restMin, restMax} = state.settings
   const rest = state.done % every === 0 && state.done < state.limit
   if (rest) await save('Taking a break')
@@ -150,6 +152,7 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
 async function load() {
   const {state: last} = await local.get('state')
   if (!last || last.owner !== await tabKey) return
+  if (last.input !== 'cdp1') return
   state = last
   monitor()
   if (state.phase === 'checking') return checkCount()
@@ -177,8 +180,11 @@ async function checkCount() {
   if (warning()) return pause(warning())
   const {handle, count} = profile()
   const expected = state.count - state.done
-  if (handle !== state.handle || count !== expected)
+  if (handle !== state.handle || count !== expected) {
+    state.failedCheck = true
     return pause('Count check failed. Expected ' + expected + ', saw ' + (count ?? 'unknown') + '. Check for reverted saves.')
+  }
+  state.remaining = count
   if (state.batch?.length) {
     const rows = await local.get(state.batch)
     for (const row of Object.values(rows)) row.result = 'Unsaved · batch count verified'
@@ -187,6 +193,8 @@ async function checkCount() {
   }
   state.verified = state.done
   if (!state.queue) return prepare()
+  if (state.test && !state.queue.length && state.done < 10)
+    return save('Test incomplete · fewer than ten removals. Start locked.', 'finished')
   if (state.done >= state.limit || !state.queue.length)
     return save('Finished · ' + state.done + ' verified · ' + count + ' remaining', 'finished')
   await next()
@@ -207,6 +215,7 @@ function monitor() {
 async function resume(request) {
   const {state: prior} = await local.get('state')
   const {handle, count} = profile()
+  if (prior?.input !== 'cdp1' || prior.failedCheck) throw Error('Stop this session and run a fresh Test 10.')
   if (!prior || prior.revision !== request.revision || handle !== prior.handle ||
       count !== request.count || warning()) throw Error(warning() || 'Session or profile changed.')
   if (prior.missing && !request.fromTop) throw Error('Marker confirmation required.')

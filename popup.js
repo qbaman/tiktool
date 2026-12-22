@@ -21,6 +21,7 @@ refresh()
 async function start(test) {
   const {handle, count} = await refresh()
   if (!count) return alert('Open Favourites → Posts with an exact count.')
+  if (test && count < 10) return alert('Test 10 needs at least ten favourites.')
   const marker = el('marker').value.trim()
   if (!/^\d{1,25}$/.test(marker)) return el('status').textContent = 'Enter a video ID.'
   const settings = Object.fromEntries(fields.map(id => [id, Number(el(id).value)]))
@@ -31,23 +32,26 @@ async function start(test) {
   const limit = Math.min(count, test ? 10 : settings.cap)
   if (!confirm('@' + handle + ' has ' + count + ' favourite posts. Remove up to ' + limit +
     '? Unsaving is irreversible. Test 10 is recommended first.')) return
-  const result = await send({action: 'begin', handle, count, limit, settings, marker})
+  const result = await send({action: 'begin', test, handle, count, limit, settings, marker})
   if (result?.error) alert(result.error)
 }
 el('test').onclick = () => start(true)
 async function render() {
-  const {state} = await chrome.storage.local.get('state')
+  const {state, passed} = await chrome.storage.local.get(['state', 'passed'])
+  el('start').disabled = !passed
+  el('gate').textContent = passed ? 'Test 10 passed for @' + passed : 'Start locked until Test 10 verifies a drop of 10.'
   if (!state) return
   const ended = ['stopped', 'finished'].includes(state.phase)
   el('resume').hidden = ended
-  el('start').disabled = el('test').disabled = !ended
+  el('start').disabled = !ended || !passed
+  el('test').disabled = !ended
   el('pause').disabled = !running(state)
   el('stop').disabled = ended
   if (!ended) el('profile').textContent = '@' + state.handle + ' · ' + state.count + ' at start'
   el('status').textContent = state.status
   const seconds = Math.floor(((running(state) ? Date.now() : state.updated) - state.started) / 1000)
   const pace = seconds ? Math.round(3600 * state.done / seconds) : 0
-  el('stats').textContent = state.done + ' unsaved · ' + (state.skippedCount ?? state.skipped.length) + ' skipped · ' +
+  el('stats').textContent = (state.verified || 0) + ' verified · ' + (state.done - (state.verified || 0)) + ' pending · ' + (state.skippedCount ?? state.skipped.length) + ' skipped · ' +
     Math.floor(seconds / 60) + 'm ' + seconds % 60 + 's · ' + pace + '/h'
 }
 chrome.storage.onChanged.addListener(render)
