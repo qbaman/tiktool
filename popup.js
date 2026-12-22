@@ -4,23 +4,39 @@ async function send(action) {
   return chrome.tabs.sendMessage(tab.id, action)
 }
 
+function showDetection(info) {
+  const {handle, count, debug} = info
+  const route = debug?.route
+  el('profile').textContent = (route ? '@' + route : 'No profile handle') +
+    ' · ' + (handle ? 'own profile' : 'unverified')
+  el('detected').textContent = [
+    'Tab ' + (debug?.tab || 'unknown'),
+    'Posts ' + (debug?.posts == null ? 'unknown' : debug.posts.toLocaleString('en-US')),
+    'Collections ' + (debug?.collections ? 'visible' : 'unseen')
+  ].join(' · ')
+  el('evidence').textContent = debug?.source || 'Page reader unavailable'
+  el('reason').textContent = debug?.reason || (count === 0 ? 'No saved posts.' : '')
+  return info
+}
+
 async function refresh() {
   try {
     ;[tab] = await chrome.tabs.query({active: true, currentWindow: true})
-    const {handle, count} = await send('read')
-    el('profile').textContent = handle ? '@' + handle + ' · ' +
-      (count == null ? 'Open Favourites → Posts' : count.toLocaleString() + ' favourites')
-      : 'Open your own TikTok profile'
-    return {handle, count}
+    const info = await send('read')
+    if (info?.debug) return showDetection(info)
+    return showDetection({debug: {reason: 'Older page reader. Refresh TikTok and reselect Favourites.'}})
   } catch {
-    el('profile').textContent = 'Open or refresh www.tiktok.com'
-    return {}
+    return showDetection({debug: {reason: 'No connection to the page. Refresh www.tiktok.com.'}})
   }
 }
+el('recheck').onclick = refresh
 refresh()
 async function start(test) {
   const {handle, count} = await refresh()
-  if (!count) return alert('Open Favourites → Posts with an exact count.')
+  if (!handle || !count) {
+    el('reason').focus()
+    return
+  }
   if (test && count < 10) return alert('Test 10 needs at least ten favourites.')
   const marker = el('marker').value.trim()
   if (!/^\d{1,25}$/.test(marker)) return el('status').textContent = 'Enter a video ID.'
@@ -47,7 +63,7 @@ async function render() {
   el('test').disabled = !ended
   el('pause').disabled = !running(state)
   el('stop').disabled = ended
-  if (!ended) el('profile').textContent = '@' + state.handle + ' · ' + state.count + ' at start'
+  el('session').textContent = ended ? '' : '@' + state.handle + ' · ' + state.count + ' at start'
   el('status').textContent = state.status
   const seconds = Math.floor(((running(state) ? Date.now() : state.updated) - state.started) / 1000)
   const pace = seconds ? Math.round(3600 * state.done / seconds) : 0

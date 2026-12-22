@@ -6,8 +6,15 @@
 <h1>tiktool<span>.</span></h1>
 <nav><button id="favourites" aria-pressed="true">Favourites</button><button id="follow">Follow-back</button></nav>
 <div id="unsaveView">
-<header id="profile">Open your TikTok profile</header>
-<p id="status" role="status">Ready</p>
+<button id="recheck">Recheck</button>
+<header id="profile">Reading profile…</header>
+<div id="diagnostics">
+<div id="evidence"></div>
+<div id="detected"></div>
+<div id="reason" role="alert" tabindex="-1"></div>
+</div>
+<div id="session"></div>
+<p id="status" role="status">Idle</p>
 <div id="gate"></div>
 <div id="stats"></div>
 <section>
@@ -35,6 +42,6 @@
 <p id="friendsHint"></p><button id="observe">Watch list paths</button>
 </details>
 </div>
-<footer><a href="https://qbaman.xyz/" target="_blank" rel="noopener noreferrer">by aman</a></footer>
+<footer>Reader 2 · <a href="https://qbaman.xyz/" target="_blank" rel="noopener noreferrer">by aman</a></footer>
 <script src="popup.js"></script>
 </html>

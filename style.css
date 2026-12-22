@@ -20,3 +20,7 @@ nav button { border: none; padding: 4px 0; color: #aaa }
 nav [aria-pressed=true] { color: #ff547e }
 .people { max-height: 190px; overflow: auto; padding: 6px 0 }
 .people a { display: block; font-size: 13px; padding: 3px 0 }
+#recheck { float: right; font-size: 12px; padding: 4px 8px }
+#diagnostics { font-size: 12px; color: #bbb; margin: 3px 0 10px; overflow-wrap: anywhere }
+#reason { color: #ff547e; outline: none }
+#session { font-size: 12px }

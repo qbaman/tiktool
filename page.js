@@ -79,8 +79,8 @@ function profile() {
 
 chrome.runtime.onMessage.addListener((action, sender, reply) => {
   if (action !== 'read') return
-  const {handle, count} = profile()
-  reply({handle, count})
+  const {handle, count, debug} = profile()
+  reply({handle, count, debug})
 })
 
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
