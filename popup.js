@@ -148,7 +148,15 @@ async function showComparison() {
   el('scan').disabled = busy || !!state && !['finished', 'stopped'].includes(state.phase)
   el('comparison').textContent = follow?.busy && !busy ? 'Incomplete · scan interrupted' :
     follow?.status || 'Open your own profile to compare both lists.'
-  comparison = follow?.groups
+  comparison = undefined
+  if (follow?.groups && follow.totals) {
+    const [outgoing, mutual, incoming] = Object.values(follow.groups)
+    const unique = new Set([...outgoing, ...mutual, ...incoming])
+    if (unique.size === outgoing.length + mutual.length + incoming.length &&
+        outgoing.length + mutual.length === follow.totals[0] &&
+        incoming.length + mutual.length === follow.totals[1]) comparison = follow.groups
+  }
+  if (follow?.groups && !comparison) el('comparison').textContent = 'Run a new scan to verify both totals.'
   el('download').disabled = !comparison
   el('groups').replaceChildren()
   for (const [name, handles] of Object.entries(comparison || {})) {
@@ -170,6 +178,9 @@ async function showComparison() {
   }
 }
 el('scan').onclick = async () => {
+  comparison = undefined
+  el('download').disabled = true
+  el('groups').replaceChildren()
   await refresh()
   try { await send('compare') }
   catch { el('comparison').textContent = 'Refresh your TikTok profile and retry.' }

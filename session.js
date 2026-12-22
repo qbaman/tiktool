@@ -125,6 +125,7 @@ async function video() {
   await record('Attempt pending')
   if (warning() || !bookmark(id).saved || (await local.get('state')).state.revision !== state.revision) return pause('Interrupted before click.')
   if (bookmark(id).icon !== current.icon || !bookmark(id).saved || warning()) return pause('Viewer changed.')
+  if (state.phase !== 'pending') return
   await trustedPress(current.icon)
   if (!await until(() => bookmark(id).saved === false || warning()) || warning())
     return pause(warning() || 'Bookmark change unconfirmed. Check Favourites.')
@@ -196,7 +197,7 @@ async function checkCount() {
   if (state.test && !state.queue.length && state.done < 10)
     return save('Test incomplete · fewer than ten removals. Start locked.', 'finished')
   if (state.done >= state.limit || !state.queue.length)
-    return save('Finished · ' + state.done + ' verified · ' + count + ' remaining', 'finished')
+    return save((state.test ? 'Test 10 passed · ' : 'Finished · ') + state.done + ' verified · ' + count + ' remaining', 'finished')
   await next()
 }
 

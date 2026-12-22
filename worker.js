@@ -27,8 +27,8 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
     const revision = crypto.randomUUID()
     const next = {...msg.commit, revision}
     const update = {state: next}
-    if (next.phase === 'reading' && next.test || next.failedCheck) update.passed = null
-    if (next.phase === 'finished' && next.test && next.input === 'cdp1' &&
+    if ((next.phase === 'reading' && next.test) || next.failedCheck) update.passed = null
+    if (state?.phase === 'checking' && next.phase === 'finished' && next.test && next.input === 'cdp1' &&
         next.done === 10 && next.verified === 10 && next.remaining === next.count - 10)
       update.passed = next.handle
     await chrome.storage.local.set(update)

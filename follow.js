@@ -96,6 +96,7 @@ async function scanList(name, expected, report, secUid) {
 }
 
 async function compareLists() {
+  await local.set({follow: {status: 'Checking profile totals', busy: Date.now()}})
   const {handle} = profile()
   if (!handle || listDialog()) throw Error('Open your own profile with list windows closed.')
   const expected = totals()
@@ -129,7 +130,7 @@ async function compareLists() {
     "Mutual": [...following].filter(h => followers.has(h)),
     "Not followed back": [...followers].filter(h => !following.has(h))
   }
-  await local.set({follow: {handle, groups, status: '@' + handle + ' · ' + expected[0] +
+  await local.set({follow: {handle, groups, totals: expected, status: '@' + handle + ' · ' + expected[0] +
     ' following · ' + expected[1] + ' followers · ' + new Date().toLocaleString()}})
 }
 
