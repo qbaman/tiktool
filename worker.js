@@ -71,7 +71,7 @@ async function captureNetworkEvent(source, method, params) {
     const requestMethod = String(params.request.method || 'GET').toUpperCase()
     if (!['POST', 'PUT', 'PATCH', 'DELETE'].includes(requestMethod) && !/(?:collect|favou?rite|bookmark|save)/i.test(url.pathname)) return
     const path = url.pathname.split('/').map(part =>
-      /^\d{12,}$/.test(part) || /^[A-Za-z0-9_-]{32,}$/.test(part) ? ':redacted' : part).join('/')
+      /^\d{12,}$/.test(part) || /^[A-Za-z0-9_-]{16,}$/.test(part) ? ':redacted' : part).join('/')
     capture.requests.set(params.requestId, {method: requestMethod, path, httpStatus: null,
       bodyState: 'pending', bodyCode: null, failed: false})
   } else {
