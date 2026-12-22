@@ -20,7 +20,7 @@ async function refresh() {
 refresh()
 async function start(test) {
   const {handle, count} = await refresh()
-  if (!count) return el('status').textContent = 'Open Favourites → Posts with an exact count.'
+  if (!count) return alert('Open Favourites → Posts with an exact count.')
   const marker = el('marker').value.trim()
   if (!/^\d{1,25}$/.test(marker)) return el('status').textContent = 'Enter a video ID.'
   const settings = Object.fromEntries(fields.map(id => [id, Number(el(id).value)]))
@@ -32,7 +32,7 @@ async function start(test) {
   if (!confirm('@' + handle + ' has ' + count + ' favourite posts. Remove up to ' + limit +
     '? Unsaving is irreversible. Test 10 is recommended first.')) return
   const result = await send({action: 'begin', handle, count, limit, settings, marker})
-  if (result?.error) el('status').textContent = result.error
+  if (result?.error) alert(result.error)
 }
 el('test').onclick = () => start(true)
 async function render() {
@@ -43,6 +43,7 @@ async function render() {
   el('start').disabled = el('test').disabled = !ended
   el('pause').disabled = !running(state)
   el('stop').disabled = ended
+  if (!ended) el('profile').textContent = '@' + state.handle + ' · ' + state.count + ' at start'
   el('status').textContent = state.status
   const seconds = Math.floor(((running(state) ? Date.now() : state.updated) - state.started) / 1000)
   const pace = seconds ? Math.round(3600 * state.done / seconds) : 0

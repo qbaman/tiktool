@@ -2,7 +2,7 @@ const local = chrome.storage.local
 const tabKey = chrome.runtime.sendMessage('tabKey')
 let state
 async function save(status, phase = state.phase) {
-  if (state.phase === 'paused' && phase !== 'checking') throw Error('Paused')
+  if (state.phase === 'paused') throw Error('Paused')
   Object.assign(state, {status, phase, updated: Date.now()})
   const revision = await chrome.runtime.sendMessage({commit: state, previous: state.revision})
   if (!revision) throw Error('Session changed. Reopen the popup.')
@@ -78,7 +78,19 @@ async function next() {
   state.entry = 'history:' + crypto.randomUUID()
   state.time = new Date().toISOString()
   if (item.kind === 'photo') return skip('Photo')
+  const inViewer = /^\/@[\w.]+\/video\/\d+/.test(location.pathname)
   await save('Opening video', 'video')
+  if (inViewer && !warning() && document.querySelector('[data-e2e="arrow-right"], [data-e2e="arrow-down"]')) {
+    document.dispatchEvent(new KeyboardEvent('keydown', {key: 'ArrowDown', code: 'ArrowDown', bubbles: true}))
+    const matched = await until(() => location.pathname === new URL(item.url).pathname, 1500)
+    if (warning()) return pause(warning())
+    if (matched) {
+      // Reload the exact destination so stale controls cannot belong to the previous post.
+      location.reload()
+      return
+    }
+  }
+  if ((await local.get('state')).state.revision !== state.revision) return
   location.assign(item.url)
 }
 
@@ -97,6 +109,7 @@ async function skip(reason) {
 async function video() {
   const {id} = state.item
   const button = await until(() => warning() || bookmark(id).icon)
+  if (state.phase !== 'video') return
   if (warning()) return pause(warning())
   if (!button) return skip('Unavailable or unrecognised bookmark')
   if (!bookmark(id).saved) return skip('Already white')
@@ -140,11 +153,16 @@ async function load() {
   state = last
   monitor()
   if (state.phase === 'checking') return checkCount()
-  if (state.phase === 'video') return video()
+  if (state.phase === 'video') {
+    if (Date.now() - state.updated > 60000) return pause('Navigation expired. Review before resuming.')
+    if (location.pathname !== new URL(state.item.url).pathname) return pause('Unexpected video. Check the tab.')
+    return video()
+  }
   if (['reading', 'delay', 'pending'].includes(state.phase)) return pause('Session interrupted. Review before resuming.')
 }
 load().catch(failure)
 async function checkCount() {
+  if (!location.pathname.startsWith('/@' + state.handle)) return pause('Profile navigation interrupted.')
   const self = await until(() => profile().handle || warning(), 15000)
   if (warning() || self !== state.handle) return pause(warning() || 'Cannot confirm your profile.')
   if (!profile().posts) {
@@ -175,7 +193,9 @@ async function checkCount() {
 }
 
 function monitor() {
+  const active = state
   const timer = setInterval(() => {
+    if (active !== state) return clearInterval(timer)
     if (!state || ['finished', 'stopped', 'paused'].includes(state.phase)) return clearInterval(timer)
     const reason = warning()
     if (reason) {
@@ -192,7 +212,7 @@ async function resume(request) {
   if (prior.missing && !request.fromTop) throw Error('Marker confirmation required.')
   if (count !== prior.count - prior.done)
     throw Error('Count mismatch. Stop and review history before a new session.')
-  state = {...prior, owner: await tabKey, started: prior.started + Date.now() - prior.updated}
+  state = {...prior, phase: 'resuming', owner: await tabKey, started: prior.started + Date.now() - prior.updated}
   if (state.missing) {
     state.marker = null
     state.missing = false

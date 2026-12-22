@@ -13,6 +13,11 @@ function profile() {
   if (!own || !handle || (title && title !== handle)) return {}
   const fav = findText(/^favou?rites(?:\s*[\d,.]+[km]?)?$/i)
   const posts = fav && findText(/^posts\s*(?:\(\s*)?(\d+|\d{1,3}(?:,\d{3})+)\s*\)?$/i)
+  const inactive = '[aria-selected="false"], [aria-pressed="false"]'
+  const liked = findText(/^liked$/i)
+  if (!posts || fav.closest(inactive) || liked?.closest('[aria-selected="true"], [aria-pressed="true"]') ||
+      !(fav.compareDocumentPosition(posts) & Node.DOCUMENT_POSITION_FOLLOWING))
+    return {handle, fav}
   const count = posts ? Number(words(posts).replace(/\D/g, '')) : null
   return {handle, fav, posts, count}
 }
@@ -46,6 +51,8 @@ function grid() {
   const links = all('a[href*="/video/"], a[href*="/photo/"]').filter(visible)
   const items = new Map()
   for (const link of links) {
+    if (!(posts.compareDocumentPosition(link) & Node.DOCUMENT_POSITION_FOLLOWING) ||
+        link.closest('[data-e2e="user-liked-item-list"], [data-e2e="user-post-item-list"] [aria-hidden=true]')) continue
     const match = link.pathname.match(/^\/@([\w.]+)\/(video|photo)\/(\d+)\/?$/)
     if (!match || link.origin !== location.origin || link.closest('aside, nav, [role=dialog]')) continue
     const [, creator, kind, id] = match
@@ -56,13 +63,15 @@ function grid() {
 
 function bookmark(id) {
   if (location.pathname.split('/').filter(Boolean).at(-1) !== id) return {}
-  const icons = all('[data-e2e="favorite-icon"], [data-e2e="bookmark-icon"]').filter(visible)
+  const icons = all('[data-e2e="favorite-icon"], [data-e2e="bookmark-icon"], button[aria-label*="favorite" i] svg, button[aria-label*="favourite" i] svg')
+    .filter(visible).filter(n => !n.parentElement.closest('[data-e2e="favorite-icon"], [data-e2e="bookmark-icon"]'))
     .filter(n => {
       const r = n.getBoundingClientRect()
       return r.top >= 0 && r.bottom <= innerHeight && r.left >= 0 && r.right <= innerWidth
     })
   if (icons.length !== 1) return {}
   const icon = icons[0]
+  if (icon.closest('[data-e2e="like-icon"], [data-e2e="share-icon"], [data-e2e="comment-icon"], a')) return {}
   const control = icon.closest('button, [role=button]') || icon
   const label = control.getAttribute('aria-label') || ''
   if (/like|follow|share|comment/i.test(label)) return {}
