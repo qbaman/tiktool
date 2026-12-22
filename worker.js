@@ -48,7 +48,7 @@ async function pressBookmark(sender, revision) {
       return {origin: url.origin, path: url.pathname.replace(/\/+$/, '') || '/'}
     } catch { return {origin: '(invalid)', path: String(raw || '(missing)').slice(0, 100)} }
   }
-  async function validate(requireFocus) {
+  async function validate() {
     const [{state}, tab] = await Promise.all([
       chrome.storage.local.get('state'), chrome.tabs.get(tabId)
     ])
@@ -58,7 +58,6 @@ async function pressBookmark(sender, revision) {
     const owner = await identify(tabId)
     const reasons = []
     if (!tab.active) reasons.push('tab inactive')
-    if (requireFocus && !(await chrome.windows.get(tab.windowId)).focused) reasons.push('Chrome window unfocused')
     if (state?.revision !== revision) reasons.push('revision expected ' + revision + ' got ' + (state?.revision || '(none)'))
     if (state?.phase !== 'pending') reasons.push('phase expected pending got ' + (state?.phase || '(none)'))
     if (state?.owner !== owner) reasons.push('owner expected current tab got ' + (state?.owner || '(none)'))
@@ -71,8 +70,12 @@ async function pressBookmark(sender, revision) {
       reasons.push('content URL expected ' + expected.origin + expected.path + ' got ' + actualDocument.origin + actualDocument.path)
     if (reasons.length) throw Error('Bookmark input blocked · tab ' + tabId + ' · ' + reasons.join(' · '))
   }
-  await validate(true)
-  await chrome.debugger.attach(target, '1.3')
+  await validate()
+  try {
+    await chrome.debugger.attach(target, '1.3')
+  } catch (error) {
+    throw Error('Debugger attach failed · tab ' + tabId + ' · ' + (error?.message || String(error)))
+  }
   try {
     const locate = () => chrome.tabs.sendMessage(tabId, {action: 'locate', revision},
       {documentId: sender.documentId})
@@ -80,10 +83,9 @@ async function pressBookmark(sender, revision) {
     if (!point) throw Error('Bookmark obscured or unavailable.')
     const mouse = (type, buttons) => chrome.debugger.sendCommand(target, 'Input.dispatchMouseEvent',
       {type, x: point.x, y: point.y, button: 'left', buttons, clickCount: 1})
-    // Attaching DevTools can move focus to Chrome's debugger notice. The
-    // focused-window requirement was checked before attach; still recheck the
-    // live session, active tab and expected video route before sending input.
-    await validate(false)
+    // Recheck the active tab, session and expected route. Chrome may keep the
+    // TikTok window unfocused when Muse drives it in the background.
+    await validate()
     const again = await locate()
     if (!again || again.x !== point.x || again.y !== point.y) throw Error('Bookmark moved.')
     await mouse('mousePressed', 1)
