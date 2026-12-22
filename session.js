@@ -9,6 +9,12 @@ async function save(status, phase = state.phase) {
   state.revision = revision
 }
 async function pause(reason) {
+  if (state.item && ['video', 'pending'].includes(state.phase)) {
+    state.currentDiagnostic ||= reason
+    const last = state.items?.at(-1)
+    if (last?.id === state.item.id) Object.assign(last, {result: reason, diagnostic: state.currentDiagnostic})
+    await record(reason)
+  }
   state.interrupted = state.phase
   await save(reason, 'paused')
 }
@@ -23,7 +29,7 @@ async function begin(request) {
   if (request.test ? count < 10 || request.limit !== 10 : passed !== handle)
     throw Error('Start requires an exact Test 10 drop on this account.')
   const owner = await tabKey
-  state = {owner, input: "cdp1", test: request.test, handle, count, marker: request.marker, revision: prior?.revision, settings: request.settings, done: 0, started: Date.now(), limit: request.limit, skipped: []}
+  state = {owner, input: "cdp1", test: request.test, handle, count, marker: request.marker, revision: prior?.revision, settings: request.settings, done: 0, started: Date.now(), limit: request.limit, skipped: [], items: []}
   if (warning()) throw Error(warning())
   state.verified = 0
   await save('Reading Favourites', 'reading')
@@ -79,6 +85,10 @@ async function next() {
   state.item = item
   state.entry = 'history:' + crypto.randomUUID()
   state.time = new Date().toISOString()
+  state.currentDiagnostic = ''
+  state.items ??= []
+  state.items.push({id: item.id, url: item.url, creator: item.creator, kind: item.kind, result: 'Opening video'})
+  if (state.items.length > 30) state.items.shift()
   if (item.kind === 'photo') return skip('Photo')
   const inViewer = /^\/@[\w.]+\/video\/\d+/.test(location.pathname)
   await save('Opening video', 'video')
@@ -98,11 +108,16 @@ async function next() {
 
 async function record(result) {
   const {url, creator} = state.item
-  await local.set({[state.entry]: {url, creator, time: state.time, result, account: state.handle}})
+  const diagnostic = state.currentDiagnostic || ''
+  await local.set({[state.entry]: {url, creator, time: state.time, result, diagnostic, account: state.handle}})
 }
-async function skip(reason) {
+async function skip(reason, diagnostic = '') {
+  const detail = diagnostic || state.currentDiagnostic || ''
   await record(reason)
-  state.skipped.push({url: state.item.url, reason})
+  state.skipped.push({url: state.item.url, id: state.item.id, reason, diagnostic: detail})
+  const last = state.items?.at(-1)
+  if (last?.id === state.item.id) Object.assign(last, {result: reason, diagnostic: detail})
+  state.currentDiagnostic = detail
   await save(reason, 'delay')
   await wait(3000)
   await next()
@@ -110,26 +125,36 @@ async function skip(reason) {
 
 async function video() {
   const {id} = state.item
-  const button = await until(() => warning() || bookmark(id).icon)
+  const button = await until(() => warning() || bookmark(id).found)
   if (state.phase !== 'video') return
   if (warning()) return pause(warning())
-  if (!button) return skip('Unavailable or unrecognised bookmark')
-  if (!bookmark(id).saved) return skip('Already white')
+  if (!button) {
+    const diagnosis = bookmark(id)
+    return skip('Bookmark control not found after 10 seconds', diagnosis.diagnostic || diagnosis.reason)
+  }
+  const arrival = bookmark(id)
+  state.currentDiagnostic = arrival.diagnostic
+  const last = state.items?.at(-1)
+  if (last?.id === id) Object.assign(last, {result: arrival.reason, diagnostic: arrival.diagnostic})
+  if (arrival.saved === false) return skip('Already white on arrival. No click sent.', arrival.diagnostic)
+  if (arrival.saved !== true) return skip('Bookmark state unclear. No click sent.', arrival.diagnostic)
+  await save('Saved bookmark found · ' + id, 'video')
   await save('Checking bookmark', 'pending')
   const current = bookmark(id)
-  if (!current.saved || warning()) return pause(warning() || 'Bookmark changed.')
+  if (current.saved !== true || warning()) return pause(warning() || 'Bookmark changed before click · ' + (current.diagnostic || current.reason))
   if ((await local.get('state')).state.revision !== state.revision) return
   if (warning() || bookmark(id).icon !== current.icon || !bookmark(id).saved)
     return pause(warning() || 'Viewer changed.')
   state.time = new Date().toISOString()
   await record('Attempt pending')
-  if (warning() || !bookmark(id).saved || (await local.get('state')).state.revision !== state.revision) return pause('Interrupted before click.')
-  if (bookmark(id).icon !== current.icon || !bookmark(id).saved || warning()) return pause('Viewer changed.')
+  if (warning() || bookmark(id).saved !== true || (await local.get('state')).state.revision !== state.revision) return pause('Interrupted before click · ' + (bookmark(id).diagnostic || 'bookmark changed'))
+  if (bookmark(id).icon !== current.icon || bookmark(id).saved !== true || warning()) return pause('Viewer changed before click · ' + (bookmark(id).diagnostic || 'bookmark changed'))
   if (state.phase !== 'pending') return
   await trustedPress(current.icon)
   if (!await until(() => bookmark(id).saved === false || warning()) || warning())
-    return pause(warning() || 'Bookmark change unconfirmed. Check Favourites.')
+    return pause(warning() || 'Bookmark did not turn white · ' + (bookmark(id).diagnostic || 'state unavailable'))
   await record('White bookmark · count pending')
+  if (last?.id === id) Object.assign(last, {result: 'Bookmark turned white · waiting for count check', diagnostic: bookmark(id).diagnostic})
   ;(state.batch ??= []).push(state.entry)
   state.done++
   await save('White bookmark · count pending', 'delay')
@@ -158,8 +183,9 @@ async function load() {
   monitor()
   if (state.phase === 'checking') return checkCount()
   if (state.phase === 'video') {
-    if (Date.now() - state.updated > 60000) return pause('Navigation expired. Review before resuming.')
-    if (location.pathname !== new URL(state.item.url).pathname) return pause('Unexpected video. Check the tab.')
+    const elapsed = Math.round((Date.now() - state.updated) / 1000)
+    if (elapsed > 120) return pause('Navigation expired after ' + elapsed + 's · expected ' + state.item.url + ' · current ' + location.href)
+    if (location.pathname !== new URL(state.item.url).pathname) return pause('Unexpected video · expected ' + new URL(state.item.url).pathname + ' · current ' + location.pathname)
     return video()
   }
   if (['reading', 'delay', 'pending'].includes(state.phase)) return pause('Session interrupted. Review before resuming.')

@@ -118,28 +118,57 @@ function grid() {
   return [...items.values()]
 }
 
+function bookmarkInfo(id) {
+  const currentId = location.pathname.match(/\/(?:video|photo)\/(\d+)/)?.[1]
+  if (currentId !== id) return {found: false, saved: null, reason: 'Video ID mismatch', diagnostic: 'expected=' + id + ' · route=' + (currentId || location.pathname)}
+  const selectors = [
+    '[data-e2e="browse-collect"]', '[data-e2e*="collect" i]',
+    '[data-e2e*="favorite" i]', '[data-e2e*="favourite" i]', '[data-e2e*="bookmark" i]',
+    '[aria-label*="favorite" i]', '[aria-label*="favourite" i]',
+    '[title*="favorite" i]', '[title*="favourite" i]'
+  ]
+  const candidates = new Set()
+  for (const selector of selectors) {
+    for (const node of all(selector).filter(shown)) {
+      const control = node.closest('button, [role="button"]') || node
+      if (control.closest('a, nav, aside, [role="dialog"]')) continue
+      if (!control.getClientRects().length) continue
+      const rect = control.getBoundingClientRect()
+      if (rect.width < 8 || rect.height < 8 || rect.bottom <= 0 || rect.top >= innerHeight || rect.right <= 0 || rect.left >= innerWidth) continue
+      candidates.add(control)
+    }
+  }
+  const describe = node => {
+    const label = [node.getAttribute('aria-label'), node.title, node.innerText,
+      ...all('svg', node).map(svg => svg.getAttribute('aria-label'))].map(clean).filter(Boolean).join(' / ').slice(0, 120)
+    const e2e = node.getAttribute('data-e2e') || node.querySelector('[data-e2e]')?.getAttribute('data-e2e') || 'no data-e2e'
+    const fills = all('path, use, polygon', node).map(path => getComputedStyle(path).fill).filter(Boolean)
+    return {node, label, e2e, fills}
+  }
+  const choices = [...candidates].map(describe).filter(item =>
+    !/like|follow|share|comment/i.test(item.label + ' ' + item.e2e))
+  const summary = choices.slice(0, 6).map(item => item.e2e + (item.label ? ' [' + item.label + ']' : '') + (item.fills.length ? ' fill=' + [...new Set(item.fills)].join('|') : ''))
+  if (choices.length !== 1) return {found: false, saved: null, reason: choices.length ? 'Multiple possible bookmark controls' : 'No bookmark control found', diagnostic: 'route=' + currentId + ' · candidates=' + choices.length + (summary.length ? ' · ' + summary.join('; ') : '')}
+
+  const item = choices[0]
+  const control = item.node
+  const text = item.label.toLowerCase()
+  let saved = null
+  let source = ''
+  if (/remove from (?:my )?favou?rites?|unsave|saved to favou?rites?/.test(text)) { saved = true; source = 'label' }
+  else if (/add to favou?rites?|save to favou?rites?|save video|bookmark this/.test(text)) { saved = false; source = 'label' }
+  else if (control.getAttribute('aria-pressed') === 'true' || control.getAttribute('aria-checked') === 'true') { saved = true; source = 'aria' }
+  else if (control.getAttribute('aria-pressed') === 'false' || control.getAttribute('aria-checked') === 'false') { saved = false; source = 'aria' }
+  else {
+    const colors = item.fills.map(fill => fill.match(/^rgba?\((\d+),\s*(\d+),\s*(\d+)/)).filter(Boolean).map(rgb => rgb.slice(1).map(Number))
+    if (colors.some(([r, g, b]) => r >= 225 && g >= 145 && b <= 120)) { saved = true; source = 'yellow fill' }
+    else if (colors.some(([r, g, b]) => r >= 235 && g >= 235 && b >= 235)) { saved = false; source = 'white fill' }
+  }
+  const rect = control.getBoundingClientRect()
+  const diagnostic = 'route=' + currentId + ' · e2e=' + item.e2e + ' · label=' + (item.label || '(none)') + ' · state=' + (saved == null ? 'unknown' : saved ? 'saved' : 'white') + (source ? ' (' + source + ')' : '') + ' · box=' + [Math.round(rect.x), Math.round(rect.y), Math.round(rect.width), Math.round(rect.height)].join(',') + (item.fills.length ? ' · fill=' + [...new Set(item.fills)].join('|') : '')
+  return {found: true, icon: control, saved, reason: saved == null ? 'Bookmark state is not recognisable' : saved ? 'Saved bookmark found' : 'Bookmark already white', diagnostic}
+}
+
 function bookmark(id) {
-  if (location.pathname.split('/').filter(Boolean).at(-1) !== id) return {}
-  const icons = all('[data-e2e="favorite-icon"], [data-e2e="bookmark-icon"], button[aria-label*="favorite" i] svg, button[aria-label*="favourite" i] svg')
-    .filter(visible).filter(n => !n.parentElement.closest('[data-e2e="favorite-icon"], [data-e2e="bookmark-icon"]'))
-    .filter(n => {
-      const r = n.getBoundingClientRect()
-      return r.top >= 0 && r.bottom <= innerHeight && r.left >= 0 && r.right <= innerWidth
-    })
-  if (icons.length !== 1) return {}
-  const icon = icons[0]
-  if (icon.closest('[data-e2e="like-icon"], [data-e2e="share-icon"], [data-e2e="comment-icon"], a')) return {}
-  const control = icon.closest('button, [role=button]') || icon
-  const label = control.getAttribute('aria-label') || ''
-  if (/like|follow|share|comment/i.test(label)) return {}
-  const fills = all('path, use, polygon', icon).map(n => getComputedStyle(n).fill)
-  const yellow = fills.some(fill => {
-    const rgb = fill.match(/^rgba?\((\d+), (\d+), (\d+)/)
-    return rgb && +rgb[1] >= 230 && +rgb[2] >= 165 && +rgb[3] < 110
-  })
-  const white = fills.some(fill => /^rgba?\(255, 255, 255[,)]/.test(fill))
-  if (yellow && !white && !/add to favou?rites/i.test(label) && !control.matches('[aria-pressed=false]'))
-    return {icon, saved: true}
-  if (white && !yellow) return {icon, saved: false}
-  return {}
+  return bookmarkInfo(id)
 }
