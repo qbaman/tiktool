@@ -1,10 +1,10 @@
 # tiktool
 
-A local Chrome extension for removing saved TikTok posts and comparing your Following and Followers lists.
+A local Chrome extension for testing TikTok bookmark removal and comparing your Following and Followers lists.
 
 [by aman](https://qbaman.xyz/)
 
-**v0.1 development source** · Pending live verification on macOS. TikTok has no bulk unsave control. tiktool uses the visible website in your signed-in Chrome tab. A bookmark can turn white and still revert after refresh, so the exact Favourites → Posts count is the final check.
+**Experimental · bulk unsaving unverified.** In the first live trial all ten bookmarks turned white, but the refreshed Posts count stayed at 6,160 and the top bookmark was yellow again. Zero removals were confirmed. A prior manual removal did persist. The new input method still needs its own live Test 10.
 
 ## Install
 
@@ -18,11 +18,23 @@ A local Chrome extension for removing saved TikTok posts and comparing your Foll
 3. Click **Load unpacked** and choose the cloned `tiktool` folder containing `manifest.json`. No build step is needed.
 4. Pin tiktool. Sign in directly at [TikTok](https://www.tiktok.com/) and refresh the tab after installing. The current page reader expects English labels.
 
-For updates run `git pull --ff-only` inside the clone, click Reload on the extension card, then refresh TikTok.
+For updates run `git pull --ff-only` inside the clone, click Reload on the extension card, then refresh TikTok. Chrome may require you to re-enable the extension and accept the debugger permission. Stop any session left over from the previous version.
+
+## Input choice
+
+| Option | Trade-off |
+| --- | --- |
+| DOM click | Minimal permissions. A scripted click is untrusted and a white icon proved insufficient evidence of persistence. |
+| Chrome debugger (selected for testing) | Uses the signed-in tab and Chrome DevTools Protocol (CDP) without another process. Chrome grants broad debugging power and can show a banner. |
+| Local Playwright with CDP | Adds a companion process, dependencies and a persistent automation profile with a separate sign-in. It offers no established persistence advantage here. |
+
+The worker attaches for one mouse press and release via `Input.dispatchMouseEvent`, then detaches. A mouse target can be checked against the visible yellow bookmark. Keyboard events depend on focus and TikTok shortcuts. The extension checks the active tab, document, queued video and hit target before dispatch. A moving page can still change between the check and the press. Keep the tab in front and close DevTools during the run.
+
+The content script requires an `isTrusted` click on the bookmark and a white icon. These are local observations. Only the fresh Favourites → Posts count can unlock Start for that account. A new Test 10 clears the previous pass. Input failure pauses the run with no fallback click.
 
 ## First run on your MacBook
 
-**Unsaving is irreversible.** Test 10 makes real changes. Keep the Mac awake, plugged in, lid open and the TikTok tab visible. Avoid changing accounts, saving other posts or navigating mid-session.
+**Unsaving is irreversible.** Test 10 attempts real removals. Keep the Mac awake, plugged in, lid open and the TikTok tab visible. Avoid changing accounts, saving other posts or navigating mid-session.
 
 1. Open your own profile → **Favourites → Posts**. Open tiktool. Check the handle and exact Posts total against the tab. Rounded figures such as 6.2K cannot start a run.
 2. Review **Settings → Stop-at video ID**. The default is `7712894907471416590` (@jayixide). The scan skips everything above this ID and includes the marker itself. If it cannot find the ID, choose Stop or explicitly confirm starting from the top through Resume. Starting from the top includes newer saves.
@@ -45,7 +57,7 @@ Open **History → Export CSV** to keep the time, account, creator, URL and resu
 
 ## Follow-back
 
-Open your own profile with list windows closed and no active unsave session. Choose **Follow-back → Scan lists**. Keep the tab visible while both lists scroll. Close a list manually if prompted. This view only navigates and reads accounts. It never follows or unfollows anyone.
+Open your own profile with list windows closed and no active unsave session. Choose **Follow-back → Scan lists**. Keep the tab visible while tiktool opens each list and reads pages. Close a list manually if prompted. This view only navigates and reads accounts. It never follows or unfollows anyone.
 
 | Group | Meaning |
 | --- | --- |
@@ -55,14 +67,25 @@ Open your own profile with list windows closed and no active unsave session. Cho
 
 Both unique handle counts must match the exact profile totals and the totals must remain stable. Rounded, inaccessible, mixed or incomplete lists block results and CSV export. For example, at 165 following and 587 followers, the first two groups must add to 165 and the last two to 587. **Export CSV** saves the group, handle and profile URL. The latest comparison is stored locally and replaced on the next scan.
 
+### Pagination and limits
+
+The live dialogs stopped at 30 entries each. The sidebar reached 161/165 Following, and Friends returned only 30 mutuals. None of these samples are used to fill gaps.
+
+The experimental reader watches resource timing entries as each profile dialog opens. It expects same-origin `/api/user/list/` requests with matching account identifiers and scenes 21 (Following) and 67 (Followers). This shape comes from [public connector source](https://github.com/PDP-Connect/data-connectors/blob/HEAD/connectors/tiktok/index.ts) and [a second implementation](https://github.com/omkarcloud/tiktok-scraper/blob/HEAD/tiktok/users.py). It still needs confirmation in the local session.
+
+The reader sends read-only GETs to TikTok with the observed profile identifier, scene, count 30, maxCursor 0 and minCursor starting at 0. It advances with each response’s minCursor while hasMore is true. It discards duplicate handles. Missing routes, unsupported responses, truncation, stalled cursors, empty progress or mismatched totals block the report. Cached dialogs may generate no request. Refresh the profile before scanning. TikTok may decline these reads or return only a first page.
+
+**Friends diagnostics → Watch list paths** listens for 20 seconds while you open Friends. It shows recognised paths and numeric scenes only. A separate Friends endpoint is unconfirmed. Mutuals come from the intersection of the two complete lists.
+
 ## Privacy and permissions
 
 | Permission | Purpose |
 | --- | --- |
 | `https://www.tiktok.com/*` | Read the signed-in profile, list windows, grid, bookmark state and warnings. Navigate and click the saved bookmark on eligible videos. |
+| `debugger` | [Chrome debugger access](https://developer.chrome.com/docs/extensions/reference/api/debugger) is broader than the TikTok host permission. The worker uses it for mouse input on the pending TikTok video only. |
 | `storage` | Keep settings, the session, history and latest comparison in Chrome locally. A temporary session key distinguishes browser restarts. |
 
-No server, analytics, external libraries or background data transfers. TikTok serves the pages you navigate. The credit link opens only when clicked. tiktool never asks for or stores passwords or login codes.
+No companion server, analytics or external libraries. The Follow-back reader requests pages directly from TikTok in your existing session. It does not store full request URLs or headers. The credit link opens only when clicked. tiktool never asks for or stores passwords or login codes.
 
 ## FAQ
 
