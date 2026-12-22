@@ -113,11 +113,11 @@ async function record(result) {
 }
 async function skip(reason, diagnostic = '') {
   const detail = diagnostic || state.currentDiagnostic || ''
+  state.currentDiagnostic = detail
   await record(reason)
   state.skipped.push({url: state.item.url, id: state.item.id, reason, diagnostic: detail})
   const last = state.items?.at(-1)
   if (last?.id === state.item.id) Object.assign(last, {result: reason, diagnostic: detail})
-  state.currentDiagnostic = detail
   await save(reason, 'delay')
   await wait(3000)
   await next()
