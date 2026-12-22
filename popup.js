@@ -38,6 +38,11 @@ el('test').onclick = () => start(true)
 async function render() {
   const {state} = await chrome.storage.local.get('state')
   if (!state) return
+  const ended = ['stopped', 'finished'].includes(state.phase)
+  el('resume').hidden = ended
+  el('start').disabled = el('test').disabled = !ended
+  el('pause').disabled = !running(state)
+  el('stop').disabled = ended
   el('status').textContent = state.status
   const seconds = Math.floor(((running(state) ? Date.now() : state.updated) - state.started) / 1000)
   const pace = seconds ? Math.round(3600 * state.done / seconds) : 0
@@ -54,11 +59,14 @@ chrome.storage.local.get(['settings', 'marker', 'state']).then(({settings, marke
 function running(s) {
   return !['stopped', 'finished', 'paused'].includes(s.phase)
 }
-async function control(phase) {
+async function control(phase, retries = 3) {
   const {state} = await chrome.storage.local.get('state')
   if (!state || (!running(state) && !(phase === 'stopped' && state.phase === 'paused'))) return
-  const commit = {...state, phase, updated: Date.now(), status: phase === 'paused' ? 'Paused' : 'Stopped'}
-  if (!await chrome.runtime.sendMessage({commit, previous: state.revision})) await control(phase)
+  const commit = {...state, interrupted: state.phase, phase, updated: Date.now(), status: phase === 'paused' ? 'Paused' : 'Stopped'}
+  if (!await chrome.runtime.sendMessage({commit, previous: state.revision})) {
+    if (retries) return control(phase, retries - 1)
+    alert('Could not change session. Close the TikTok tab.')
+  }
 }
 el('start').onclick = () => start(false)
 el('pause').onclick = () => control('paused')
@@ -92,4 +100,18 @@ el('clear').onclick = async () => {
   if (!confirm('Permanently clear all history? Export your CSV first.')) return
   await chrome.storage.local.remove((await historyRows()).map(([key]) => key))
   el('recent').textContent = 'History cleared.'
+}
+el('resume').onclick = async () => {
+  const {state} = await chrome.storage.local.get('state')
+  if (running(state)) await control('paused')
+  const {state: paused} = await chrome.storage.local.get('state')
+  if (paused.phase !== 'paused') return
+  const {handle, count} = await refresh()
+  if (handle !== paused.handle || count == null)
+    return alert('Open @' + paused.handle + ' → Favourites → Posts and click Resume again.')
+  const message = paused.missing ? 'Marker not found. Start from the top, including newer saves?' :
+    'Resume with up to ' + (paused.limit - paused.done) + ' more removals?'
+  if (!confirm('@' + handle + ' · ' + count + ' favourites. ' + message + ' Unsaving is irreversible.')) return
+  const result = await send({action: 'resume', count, revision: paused.revision, fromTop: !!paused.missing})
+  if (result?.error) alert(result.error)
 }

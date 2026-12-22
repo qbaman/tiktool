@@ -2,12 +2,14 @@ const local = chrome.storage.local
 const tabKey = chrome.runtime.sendMessage('tabKey')
 let state
 async function save(status, phase = state.phase) {
+  if (state.phase === 'paused' && phase !== 'checking') throw Error('Paused')
   Object.assign(state, {status, phase, updated: Date.now()})
   const revision = await chrome.runtime.sendMessage({commit: state, previous: state.revision})
   if (!revision) throw Error('Session changed. Reopen the popup.')
   state.revision = revision
 }
 async function pause(reason) {
+  state.interrupted = state.phase
   await save(reason, 'paused')
 }
 
@@ -23,7 +25,7 @@ async function begin(request) {
   state.verified = 0
   await save('Reading Favourites', 'reading')
   monitor()
-  await prepare()
+  prepare().catch(failure)
 }
 
 async function prepare() {
@@ -125,8 +127,9 @@ function failure(error) {
   if (state) return pause(error.message).catch(() => {})
 }
 chrome.runtime.onMessage.addListener((message, sender, reply) => {
-  if (message.action !== 'begin') return
-  begin(message).then(() => reply({}), error => reply({error: error.message}))
+  if (!['begin', 'resume'].includes(message.action)) return
+  const action = message.action === 'begin' ? begin : resume
+  action(message).then(() => reply({}), error => reply({error: error.message}))
   return true
 })
 
@@ -136,7 +139,8 @@ async function load() {
   state = last
   monitor()
   if (state.phase === 'checking') return checkCount()
-  if (state.phase === 'video') await video()
+  if (state.phase === 'video') return video()
+  if (['reading', 'delay', 'pending'].includes(state.phase)) return pause('Session interrupted. Review before resuming.')
 }
 load().catch(failure)
 async function checkCount() {
@@ -163,6 +167,7 @@ async function checkCount() {
     state.batch = []
   }
   state.verified = state.done
+  if (!state.queue) return prepare()
   if (state.done >= state.limit || !state.queue.length)
     return save('Finished · ' + state.done + ' verified · ' + count + ' remaining', 'finished')
   await next()
@@ -177,4 +182,25 @@ function monitor() {
       pause(reason).catch(() => {})
     }
   }, 500)
+}
+async function resume(request) {
+  const {state: prior} = await local.get('state')
+  const {handle, count} = profile()
+  if (!prior || prior.revision !== request.revision || handle !== prior.handle ||
+      count !== request.count || warning()) throw Error(warning() || 'Session or profile changed.')
+  if (prior.missing && !request.fromTop) throw Error('Marker confirmation required.')
+  if (count !== prior.count - prior.done)
+    throw Error('Count mismatch. Stop and review history before a new session.')
+  state = {...prior, owner: await tabKey, started: prior.started + Date.now() - prior.updated}
+  if (state.missing) {
+    state.marker = null
+    state.missing = false
+  }
+  if (state.interrupted === 'video' || state.interrupted === 'pending') {
+    state.skipped.push({url: state.item.url, reason: 'Interrupted'})
+    await record('Interrupted · review manually')
+  }
+  state.interrupted = null
+  await save('Rechecking Favourites', 'checking')
+  location.reload()
 }
