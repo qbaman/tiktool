@@ -34,14 +34,14 @@ async function begin(request) {
 async function prepare() {
   const {posts} = profile()
   if (!posts || warning()) return pause(warning() || 'Open Favourites → Posts.')
-  posts.click()
   window.scrollTo(0, 0)
   await wait(1200)
   const seen = new Map()
   let stale = 0
   let start = -1
   while (stale < 4 && seen.size < state.count) {
-    if (warning() || profile().handle !== state.handle || profile().count !== state.count)
+    const current = profile()
+    if (warning() || current.handle !== state.handle || current.count !== state.count)
       return pause(warning() || 'Profile or count changed during scan.')
     const size = seen.size
     const items = grid()
@@ -176,7 +176,6 @@ async function checkCount() {
   }
   const posts = await until(() => profile().posts)
   if (!posts || warning()) return pause(warning() || 'Cannot read exact Posts count.')
-  posts.click()
   await wait(1500)
   if (warning()) return pause(warning())
   const {handle, count} = profile()
