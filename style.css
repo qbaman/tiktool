@@ -1,0 +1,17 @@
+body { margin: 0; padding: 22px; width: 320px; background: #000; color: white; font: bold 14px/1.5 Arial, Helvetica, sans-serif; color-scheme: dark }
+h1 { font-size: 32px; letter-spacing: -1.5px; margin: 0 0 14px }
+span, #status { color: #ff547e }
+p { overflow-wrap: anywhere; margin: 8px 0 }
+#stats, footer { color: #aaa; font-size: 12px }
+section { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 16px 0 }
+button, input { background: black; color: white; font: inherit; border: 1px solid #454545; border-radius: 8px; padding: 8px }
+button, summary { cursor: pointer }
+button:hover, input:focus { border-color: #ff547e }
+button:disabled { opacity: .45 }
+#start { background: white; color: black }
+details { border-top: 1px solid #333; padding: 12px 0 }
+label { display: block; margin-top: 10px }
+input { width: 56px }
+footer { text-align: center; margin-top: 12px }
+a { color: inherit; text-decoration: none }
+a:hover { color: white }
