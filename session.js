@@ -301,12 +301,12 @@ async function resume(request) {
 // Check the actual hit target after Chrome displays its debugger banner.
 function bookmarkPoint(revision) {
   if (state?.phase !== 'pending' || state.revision !== revision || warning()) return null
-  const {icon, saved} = bookmark(state.item.id)
+  const {icon, saved, controlType} = bookmark(state.item.id)
   if (!saved || !icon.isConnected) return null
   const rect = icon.getBoundingClientRect()
   const x = Math.floor(rect.left + rect.width / 2)
   const y = Math.floor(rect.top + rect.height / 2)
-  return icon.contains(document.elementFromPoint(x, y)) ? {x, y} : null
+  return icon.contains(document.elementFromPoint(x, y)) ? {x, y, controlType, saved} : null
 }
 
 chrome.runtime.onMessage.addListener((msg, sender, reply) => {
@@ -317,7 +317,9 @@ async function trustedPress(icon) {
   let received = false
   const revision = state.revision
   const onClick = event => {
-    if (event.isTrusted && event.composedPath().includes(icon)) received = true
+    const live = bookmark(state.item.id)
+    const path = event.composedPath()
+    if (event.isTrusted && (path.includes(icon) || (live.found && path.includes(live.icon)))) received = true
   }
   window.addEventListener('click', onClick, true)
   try {

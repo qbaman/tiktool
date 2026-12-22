@@ -146,20 +146,33 @@ async function pressBookmark(sender, revision) {
     }
     const locate = () => chrome.tabs.sendMessage(tabId, {action: 'locate', revision},
       {documentId: sender.documentId})
-    const point = await locate()
-    if (!point) throw Error('Bookmark obscured or unavailable.')
+    let point = await locate()
+    if (!point || point.saved !== true) throw Error('Bookmark obscured, unavailable or no longer saved.')
+    const sameControl = (left, right) => !!left && !!right && left.saved === true && right.saved === true && left.controlType === right.controlType
+    const controlReport = target => target ? 'control=' + target.controlType + ' state=' + target.saved : 'control unavailable'
     const mouse = (type, buttons) => chrome.debugger.sendCommand(target, 'Input.dispatchMouseEvent',
       {type, x: point.x, y: point.y, button: 'left', buttons, clickCount: 1})
     // Recheck the active tab, session and expected route. Chrome may keep the
     // TikTok window unfocused when Muse drives it in the background.
     await validate()
-    const again = await locate()
-    if (!again || again.x !== point.x || again.y !== point.y) throw Error('Bookmark moved.')
+    const beforeHover = await locate()
+    if (!sameControl(point, beforeHover))
+      throw Error('Bookmark control or saved state changed before hover · expected ' + controlReport(point) + ' · actual ' + controlReport(beforeHover))
+    point = beforeHover
     await chrome.debugger.sendCommand(target, 'Input.dispatchMouseEvent',
       {type: 'mouseMoved', x: point.x, y: point.y, button: 'none', buttons: 0})
     await new Promise(resolve => setTimeout(resolve, 180))
     const hovered = await locate()
-    if (!hovered || hovered.x !== point.x || hovered.y !== point.y) throw Error('Bookmark moved after hover.')
+    if (!sameControl(point, hovered))
+      throw Error('Bookmark control disappeared or state changed after hover · expected ' + controlReport(point) + ' · actual ' + controlReport(hovered))
+    // Hover may expand a panel and move the icon. Use the fresh centre returned
+    // by the content script even when its coordinates changed.
+    point = hovered
+    await validate()
+    const ready = await locate()
+    if (!sameControl(point, ready))
+      throw Error('Bookmark control disappeared or state changed before click · expected ' + controlReport(point) + ' · actual ' + controlReport(ready))
+    point = ready
     await mouse('mousePressed', 1)
     await mouse('mouseReleased', 0)
     await new Promise(resolve => setTimeout(resolve, 3500))
