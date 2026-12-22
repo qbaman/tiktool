@@ -66,7 +66,7 @@ function safeBodyCode(payload) {
       : payload.body
     if (!text?.trim()) return {bodyState: 'empty', bodyCode: null}
     const json = JSON.parse(text)
-    const keys = ['status_code', 'statusCode', 'code', 'ret_code', 'retCode']
+    const keys = ['status_code', 'statusCode', 'code', 'ret_code', 'retCode', 'error_code', 'errorCode', 'err_code', 'errCode']
     for (const object of [json, json?.data, json?.result]) {
       for (const key of keys) {
         const value = object?.[key]
@@ -79,9 +79,121 @@ function safeBodyCode(payload) {
     return {bodyState: 'non-json', bodyCode: null}
   }
 }
+function safeSignal(value) {
+  if (value == null || value === '') return 'absent'
+  const text = String(value)
+  if (/^-?\d{1,4}$/.test(text) || /^(?:collect|uncollect|save|unsave|add|remove|collected|uncollected|saved|unsaved|true|false)$/i.test(text))
+    return text.toLowerCase()
+  return 'present'
+}
+function collectRequestFields(url, request) {
+  const fields = new Map()
+  let bodyVisible = false
+  let bodyParsed = false
+  const accept = (key, value) => {
+    const name = String(key).toLowerCase().replace(/[-_]/g, '')
+    let target
+    if (['action', 'actiontype', 'collectaction'].includes(name)) target = 'action'
+    else if (['type', 'collecttype'].includes(name)) target = 'type'
+    else if (['collect', 'iscollect', 'collectstatus'].includes(name)) target = 'collect'
+    else if (['awemeid', 'itemid', 'id'].includes(name)) target = 'itemId'
+    if (target) {
+      if (!fields.has(target)) fields.set(target, [])
+      fields.get(target).push(value)
+    }
+  }
+  for (const [key, value] of url.searchParams) accept(key, value)
+  const readObject = (object, depth = 0) => {
+    if (!object || typeof object !== 'object' || depth > 2) return
+    for (const [key, value] of Object.entries(object)) {
+      if (value == null || ['string', 'number', 'boolean'].includes(typeof value)) accept(key, value)
+      else if (typeof value === 'object') readObject(value, depth + 1)
+    }
+  }
+  const readBody = raw => {
+    if (typeof raw !== 'string' || !raw) return
+    bodyVisible = true
+    try { readObject(JSON.parse(raw)); bodyParsed = true; return } catch {}
+    try {
+      if (raw.includes('=')) bodyParsed = true
+      for (const [key, value] of new URLSearchParams(raw)) accept(key, value)
+    } catch {}
+  }
+  readBody(request.postData)
+  for (const entry of request.postDataEntries || []) {
+    if (!entry.bytes) continue
+    try {
+      const bytes = Uint8Array.from(atob(entry.bytes), char => char.charCodeAt(0))
+      readBody(new TextDecoder().decode(bytes))
+    } catch {}
+  }
+  const unknownBodyFields = !!request.hasPostData && (!bodyVisible || !bodyParsed)
+  const value = name => fields.has(name)
+    ? [...new Set(fields.get(name).map(safeSignal))].join('|')
+    : unknownBodyFields ? 'unknown' : 'absent'
+  return {
+    action: value('action'),
+    type: value('type'),
+    collect: value('collect'),
+    itemId: fields.has('itemId') ? 'present' : unknownBodyFields ? 'unknown' : 'absent',
+    body: request.hasPostData || bodyVisible ? bodyVisible ? 'present' : 'not-captured' : 'absent'
+  }
+}
+function safeCollectResponse(payload) {
+  const summary = safeBodyCode(payload)
+  const states = []
+  const codes = []
+  try {
+    const text = payload.base64Encoded
+      ? new TextDecoder().decode(Uint8Array.from(atob(payload.body), char => char.charCodeAt(0)))
+      : payload.body
+    const json = JSON.parse(text)
+    const visit = (object, depth = 0) => {
+      if (!object || typeof object !== 'object' || depth > 4) return
+      for (const [key, value] of Object.entries(object)) {
+        const normalized = key.toLowerCase().replace(/[-_]/g, '')
+        if (['status', 'statuscode', 'retcode', 'errorcode', 'errcode', 'code'].includes(normalized) &&
+            (Number.isSafeInteger(value) || typeof value === 'string' && /^-?\d{1,9}$/.test(value)))
+          codes.push(key + '=' + String(value))
+        if (['collect', 'collectstatus', 'iscollect', 'iscollected', 'collected', 'collectstate'].includes(normalized)) {
+          if (typeof value === 'boolean' || value === 0 || value === 1 ||
+              typeof value === 'string' && /^(?:0|1|true|false|collect|uncollect|collected|uncollected|saved|unsaved)$/i.test(value))
+            states.push(key + '=' + String(value).toLowerCase())
+          else states.push(key + '=present')
+        }
+        if (value && typeof value === 'object') visit(value, depth + 1)
+      }
+    }
+    visit(json)
+  } catch {}
+  return {...summary, responseCodes: [...new Set(codes)].join(',') || 'absent',
+    collectState: [...new Set(states)].join(',') || 'absent'}
+}
+function collectDiagnostic(item) {
+  const request = item.collectRequest || {action: 'absent', type: 'absent', collect: 'absent', itemId: 'absent', body: 'unknown'}
+  return item.method + ' ' + item.host + item.path + ' [' + item.requestType + '] request action=' + request.action + ' type=' + request.type + ' collect=' + request.collect +
+    ' itemId=' + request.itemId + ' body=' + request.body + ' · response HTTP=' + (item.httpStatus ?? 'none') +
+    ' body=' + item.bodyState + ' code=' + (item.bodyCode ?? 'none') + ' codes=' + (item.responseCodes || 'absent') +
+    ' collectState=' + (item.collectState || 'absent') + (item.failed ? ' failed' : '')
+}
+async function finishManualCollect(tabId, reason, item = null) {
+  const capture = activeNetworkCaptures.get(tabId)
+  if (!capture?.manual) return
+  await item?.collectRequestPromise?.catch(() => {})
+  activeNetworkCaptures.delete(tabId)
+  clearTimeout(capture.timeout)
+  const status = item ? reason + ' · ' + collectDiagnostic(item) : reason
+  await chrome.storage.local.set({collectObservation: {
+    tabId, phase: item ? item.bodyState === 'pending' ? 'partial' : item.failed ? 'failed' : 'complete' : 'stopped',
+    started: capture.started, completed: Date.now(), status
+  }})
+  await chrome.debugger.sendCommand({tabId}, 'Network.disable').catch(() => {})
+  await chrome.debugger.detach({tabId}).catch(() => {})
+}
 async function captureNetworkEvent(source, method, params) {
   const capture = activeNetworkCaptures.get(source.tabId)
   if (!capture) return
+  if (capture.manual && method.startsWith('Network.webSocket')) return
   if (method === 'Network.webSocketCreated') {
     try {
       const url = new URL(params.url)
@@ -100,35 +212,113 @@ async function captureNetworkEvent(source, method, params) {
   if (method === 'Network.requestWillBeSent') {
     let url
     try { url = new URL(params.request?.url) } catch { return }
+    const collectEndpoint = url.hostname === 'www.tiktok.com' && url.pathname.replace(/\/+$/, '') === '/api/item/collect'
+    if (capture.manual && !collectEndpoint) return
     const requestMethod = String(params.request?.method || 'GET').toUpperCase()
     const writeMethod = !['GET', 'HEAD', 'OPTIONS'].includes(requestMethod)
     const writeLikeGet = requestMethod === 'GET' && /(?:collect|favou?rite|bookmark|save)/i.test(url.pathname)
     const apiRequest = ['Fetch', 'XHR', 'Other', 'Ping'].includes(params.type)
     if (!writeMethod && !writeLikeGet && !apiRequest) return
     if (!['http:', 'https:'].includes(url.protocol)) return
-    capture.requests.set(params.requestId, {method: requestMethod, host: safeHost(url), path: redactedPath(url.pathname),
+    const item = {method: requestMethod, host: safeHost(url), path: redactedPath(url.pathname),
       requestType: String(params.type || 'unknown'), kind: writeMethod || writeLikeGet ? 'write' : 'request',
-      httpStatus: null, bodyState: 'pending', bodyCode: null, failed: false})
+      collectEndpoint, collectRequest: collectEndpoint ? collectRequestFields(url, params.request) : null,
+      httpStatus: null, bodyState: 'pending', bodyCode: null, failed: false}
+    capture.requests.set(params.requestId, item)
+    if (collectEndpoint && params.request.hasPostData && !params.request.postData && !params.request.postDataEntries?.length) {
+      item.collectRequestPromise = chrome.debugger.sendCommand(
+        {tabId: source.tabId}, 'Network.getRequestPostData', {requestId: params.requestId})
+        .then(result => { item.collectRequest = collectRequestFields(url, {...params.request, postData: result.postData}) })
+        .catch(() => {})
+    }
   } else {
     const item = capture.requests.get(params.requestId)
     if (!item) return
     if (method === 'Network.responseReceived') item.httpStatus = params.response?.status ?? null
     if (method === 'Network.loadingFailed') {
+      await item.collectRequestPromise?.catch(() => {})
       item.failed = true
       item.bodyState = 'request-failed'
+      if (capture.manual && item.collectEndpoint) await finishManualCollect(source.tabId, 'Manual collect request failed.', item)
     }
     if (method === 'Network.loadingFinished') {
+      await item.collectRequestPromise?.catch(() => {})
       try {
-        Object.assign(item, safeBodyCode(await chrome.debugger.sendCommand(
-          {tabId: source.tabId}, 'Network.getResponseBody', {requestId: params.requestId})))
+        const body = await chrome.debugger.sendCommand(
+          {tabId: source.tabId}, 'Network.getResponseBody', {requestId: params.requestId})
+        Object.assign(item, item.collectEndpoint ? safeCollectResponse(body) : safeBodyCode(body))
       } catch {
         item.bodyState = item.httpStatus == null ? 'response-unavailable' : 'body-unavailable'
       }
+      if (capture.manual && item.collectEndpoint) await finishManualCollect(source.tabId, 'Manual collect response observed.', item)
     }
   }
 }
 chrome.debugger.onEvent.addListener((source, method, params) => {
   captureNetworkEvent(source, method, params).catch(() => {})
+})
+async function observeManualCollect(tabId) {
+  if (!Number.isInteger(tabId)) throw Error('Select a TikTok video or photo first.')
+  const tab = await chrome.tabs.get(tabId)
+  let url
+  try { url = new URL(tab.url) } catch { throw Error('Open a TikTok video or photo first.') }
+  if (!tab.active || url.hostname !== 'www.tiktok.com' || !/^\/@[\w.]+\/(?:video|photo)\/\d+\/?$/.test(url.pathname))
+    throw Error('Open the saved TikTok video or photo, then start observation.')
+  const {state} = await chrome.storage.local.get('state')
+  if (state && !['paused', 'finished', 'stopped'].includes(state.phase))
+    throw Error('Stop the current tiktool session before observing a manual click.')
+  if (activeNetworkCaptures.has(tabId)) throw Error('Network capture is already active on this tab.')
+  const target = {tabId}
+  try { await chrome.debugger.attach(target, '1.3') }
+  catch (error) { throw Error('Debugger attach failed · ' + (error?.message || String(error))) }
+  try {
+    await chrome.debugger.sendCommand(target, 'Network.enable')
+    const capture = {manual: true, started: Date.now(), requests: new Map(), webSockets: new Map(), webSocketWrites: new Map()}
+    activeNetworkCaptures.set(tabId, capture)
+    capture.timeout = setTimeout(() => {
+      const pending = [...capture.requests.values()].find(item => item.collectEndpoint)
+      finishManualCollect(tabId, 'Manual observation timed out.', pending).catch(() => {})
+    }, 30000)
+    await chrome.storage.local.set({collectObservation: {
+      tabId, phase: 'listening', started: capture.started,
+      status: 'Listening for one manual collect request for 30 seconds. No input will be sent.'
+    }})
+    return {started: true}
+  } catch (error) {
+    const capture = activeNetworkCaptures.get(tabId)
+    if (capture?.manual) {
+      clearTimeout(capture.timeout)
+      activeNetworkCaptures.delete(tabId)
+    }
+    await chrome.debugger.detach(target).catch(() => {})
+    throw Error('Could not start observe-only capture · ' + (error?.message || String(error)))
+  }
+}
+async function stopManualCollect(tabId) {
+  const capture = activeNetworkCaptures.get(tabId)
+  if (!capture?.manual) return {error: 'No manual collect observation is active.'}
+  const pending = [...capture.requests.values()].find(item => item.collectEndpoint)
+  await finishManualCollect(tabId, 'Manual observation stopped.', pending)
+  return {stopped: true}
+}
+async function hardRefreshCount(sender, revision) {
+  const tabId = sender.tab?.id
+  if (!tabId || sender.frameId !== 0) throw Error('Invalid count-check tab.')
+  const [{state}, tab] = await Promise.all([
+    chrome.storage.local.get('state'), chrome.tabs.get(tabId)
+  ])
+  const owner = await identify(tabId)
+  let url
+  try { url = new URL(tab.url) } catch { throw Error('Profile URL is unavailable.') }
+  if (!tab.active || state?.phase !== 'checking' || state.revision !== revision || state.owner !== owner ||
+      url.origin !== 'https://www.tiktok.com' || url.pathname.replace(/\/$/, '') !== '/@' + state.handle)
+    throw Error('Profile or count-check session changed before hard refresh.')
+  await chrome.tabs.reload(tabId, {bypassCache: true})
+  return {reloading: true}
+}
+chrome.debugger.onDetach.addListener(source => {
+  if (activeNetworkCaptures.get(source.tabId)?.manual)
+    finishManualCollect(source.tabId, 'Debugger detached before observation finished.').catch(() => {})
 })
 
 // Accept only an isolated top-frame request for the pending queue entry.
@@ -251,7 +441,8 @@ async function pressBookmark(sender, revision) {
       }
     }
     await new Promise(resolve => setTimeout(resolve, captureWindowMs))
-    const network = [...capture.requests.values(), ...capture.webSocketWrites.values()].map(item => ({...item}))
+    await Promise.all([...capture.requests.values()].map(item => item.collectRequestPromise).filter(Boolean))
+    const network = [...capture.requests.values(), ...capture.webSocketWrites.values()].map(({collectRequestPromise, ...item}) => ({...item}))
     return {network, captureError, captureActive, captureWindowMs, inputMethod}
   } finally {
     activeNetworkCaptures.delete(tabId)
@@ -261,6 +452,19 @@ async function pressBookmark(sender, revision) {
 }
 
 chrome.runtime.onMessage.addListener((msg, sender, reply) => {
+  if (sender.id !== chrome.runtime.id) return
+  if (msg.action === 'hardRefreshCount') {
+    hardRefreshCount(sender, msg.revision).then(reply, error => reply({error: error.message}))
+    return true
+  }
+  if (msg.action === 'observeManualCollect') {
+    observeManualCollect(msg.tabId).then(reply, error => reply({error: error.message}))
+    return true
+  }
+  if (msg.action === 'stopManualCollect') {
+    stopManualCollect(msg.tabId).then(reply, error => reply({error: error.message}))
+    return true
+  }
   if (msg.action !== 'pressBookmark') return
   pressBookmark(sender, msg.revision).then(result => reply({sent: true, ...result}),
     error => reply({error: error.message}))

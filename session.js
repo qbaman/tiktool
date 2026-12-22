@@ -156,7 +156,7 @@ async function video() {
   state.currentDiagnostic += ' · input=' + (input?.inputMethod || 'unknown')
   state.currentDiagnostic += ' · trusted-click=' + (input?.trustedClick ? 'confirmed' : 'unconfirmed')
   state.currentDiagnostic += network.length
-    ? ' · network events observed=' + network.map(event => (event.kind || 'write') + ' ' + event.method + ' ' + event.host + event.path + ' [' + (event.requestType || 'websocket') + '] HTTP ' + (event.httpStatus ?? 'none') + ' body=' + event.bodyState + ' code=' + (event.bodyCode ?? 'none') + (event.frames ? ' frames=' + event.frames : '') + (event.failed ? ' failed' : '')).join(' | ')
+    ? ' · network events observed=' + network.map(event => (event.kind || 'write') + ' ' + event.method + ' ' + event.host + event.path + ' [' + (event.requestType || 'websocket') + '] HTTP ' + (event.httpStatus ?? 'none') + ' body=' + event.bodyState + ' code=' + (event.bodyCode ?? 'none') + (event.collectEndpoint ? ' collectFields action=' + event.collectRequest?.action + ' type=' + event.collectRequest?.type + ' collect=' + event.collectRequest?.collect + ' itemId=' + event.collectRequest?.itemId + ' body=' + event.collectRequest?.body + ' responseCodes=' + (event.responseCodes || 'absent') + ' collectState=' + (event.collectState || 'absent') : '') + (event.frames ? ' frames=' + event.frames : '') + (event.failed ? ' failed' : '')).join(' | ')
     : input?.captureActive
       ? ' · network capture active across hosts and methods · no HTTP writes, API requests or WebSocket frames observed within ' + input.captureWindowMs + 'ms'
       : ' · network write capture unavailable'
@@ -220,19 +220,43 @@ async function checkCount() {
   }
   const posts = await until(() => profile().posts)
   if (!posts || warning()) return pause(warning() || 'Cannot read exact Posts count.')
-  await wait(1500)
+  await wait(3000)
   if (warning()) return pause(warning())
   const {handle, count} = profile()
   const expected = state.count - state.done
   if (handle !== state.handle || count !== expected) {
+    if (!state.countCacheRechecked) {
+      state.countCacheRechecked = true
+      state.currentDiagnostic = (state.currentDiagnostic || '') + ' · Posts verification before hard refresh expected=' + expected + ' actual=' + (count ?? 'unknown')
+      const last = state.items?.at(-1)
+      if (last?.id === state.item?.id) Object.assign(last, {result: 'Count pending · hard refresh', diagnostic: state.currentDiagnostic})
+      if (state.item && state.entry) await record('Count mismatch · hard refresh pending')
+      await save('Hard refreshing Favourites to confirm the Posts count', 'checking')
+      const refreshed = await chrome.runtime.sendMessage({action: 'hardRefreshCount', revision: state.revision})
+      if (refreshed?.reloading) return
+      state.failedCheck = true
+      state.currentDiagnostic += ' · hard refresh failed=' + (refreshed?.error || 'no response')
+      const lastAfterRefreshError = state.items?.at(-1)
+      if (lastAfterRefreshError?.id === state.item?.id)
+        Object.assign(lastAfterRefreshError, {result: 'Count check failed · hard refresh unavailable', diagnostic: state.currentDiagnostic})
+      if (state.item && state.entry) await record('Count check failed · hard refresh unavailable')
+      return pause('Could not hard refresh Favourites for the count check.')
+    }
     state.failedCheck = true
     const reason = 'Count check failed after ' + (state.item?.id || 'session') + '. Expected ' + expected + ', saw ' + (count ?? 'unknown') + '. Check for reverted saves.'
-    state.currentDiagnostic = (state.currentDiagnostic || '') + ' · Posts verification expected=' + expected + ' actual=' + (count ?? 'unknown')
+    state.currentDiagnostic = (state.currentDiagnostic || '') + ' · Posts verification after hard refresh expected=' + expected + ' actual=' + (count ?? 'unknown')
     const last = state.items?.at(-1)
     if (last?.id === state.item?.id) Object.assign(last, {result: reason, diagnostic: state.currentDiagnostic})
     if (state.item && state.entry) await record('Count check failed · ' + reason)
     return pause(reason)
   }
+  if (state.countCacheRechecked) {
+    state.currentDiagnostic = (state.currentDiagnostic || '') + ' · Posts count confirmed after hard refresh'
+    const last = state.items?.at(-1)
+    if (last?.id === state.item?.id) Object.assign(last, {result: 'Unsaved · count confirmed after hard refresh', diagnostic: state.currentDiagnostic})
+    if (state.item && state.entry) await record('Unsaved · count confirmed after hard refresh')
+  }
+  state.countCacheRechecked = false
   state.remaining = count
   if (state.batch?.length) {
     const rows = await local.get(state.batch)

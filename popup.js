@@ -53,7 +53,8 @@ async function start(test) {
 }
 el('test').onclick = () => start(true)
 async function render() {
-  const {state, passed} = await chrome.storage.local.get(['state', 'passed'])
+  const {state, passed, collectObservation} = await chrome.storage.local.get(['state', 'passed', 'collectObservation'])
+  renderCollectObservation(collectObservation)
   el('start').disabled = !passed
   el('gate').textContent = passed ? 'Test 10 passed for @' + passed : 'Start locked until Test 10 verifies a drop of 10.'
   if (!state) return
@@ -116,6 +117,27 @@ el('start').onclick = () => start(false)
 el('pause').onclick = () => control('paused')
 el('stop').onclick = () => control('stopped')
 setInterval(render, 1000)
+function renderCollectObservation(observation) {
+  el('collectObservationStatus').textContent = observation?.status ||
+    'Open a saved TikTok video or photo. Start observation, then click its bookmark manually. tiktool will not send input.'
+  el('observeCollect').textContent = observation?.phase === 'listening' ? 'Stop observation' : 'Observe manual click'
+}
+el('observeCollect').onclick = async () => {
+  const {collectObservation} = await chrome.storage.local.get('collectObservation')
+  let result
+  if (collectObservation?.phase === 'listening') {
+    result = await chrome.runtime.sendMessage({action: 'stopManualCollect', tabId: collectObservation.tabId})
+  } else {
+    await refresh()
+    if (!tab?.id) {
+      await chrome.storage.local.set({collectObservation: {phase: 'error', status: 'Select a TikTok tab first.'}})
+      return render()
+    }
+    result = await chrome.runtime.sendMessage({action: 'observeManualCollect', tabId: tab.id})
+  }
+  if (result?.error) await chrome.storage.local.set({collectObservation: {phase: 'error', status: result.error}})
+  await render()
+}
 async function historyRows() {
   const data = await chrome.storage.local.get(null)
   return Object.entries(data).filter(([key]) => key.startsWith('history:'))
@@ -144,6 +166,12 @@ el('recent').parentElement.ontoggle = async () => {
 }
 el('export').onclick = async () => {
   const rows = await historyRows()
+  const {collectObservation} = await chrome.storage.local.get('collectObservation')
+  if (collectObservation?.started) rows.push(['collectObservation', {
+    time: new Date(collectObservation.started).toISOString(),
+    result: 'Manual collect observer · ' + collectObservation.phase,
+    diagnostic: collectObservation.status
+  }])
   const columns = ['time', 'account', 'creator', 'url', 'result', 'diagnostic']
   const lines = rows.map(([, row]) => columns.map(key =>
     '"' + String(row[key] ?? '').replaceAll('"', '""') + '"').join(','))
@@ -157,11 +185,13 @@ function download(csv, filename) {
   setTimeout(() => URL.revokeObjectURL(link.href), 5000)
 }
 el('clear').onclick = async () => {
-  const {state} = await chrome.storage.local.get('state')
+  const {state, collectObservation} = await chrome.storage.local.get(['state', 'collectObservation'])
   if (state && !['finished', 'stopped'].includes(state.phase))
     return el('recent').textContent = 'Stop the session before clearing history.'
+  if (collectObservation?.phase === 'listening')
+    return el('recent').textContent = 'Stop manual observation before clearing history.'
   if (!confirm('Permanently clear all history? Export your CSV first.')) return
-  await chrome.storage.local.remove((await historyRows()).map(([key]) => key))
+  await chrome.storage.local.remove([...(await historyRows()).map(([key]) => key), 'collectObservation'])
   if (state) {
     const {queue, item, skipped, entry, batch, ...summary} = state
     summary.skipped = []

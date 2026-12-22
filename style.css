@@ -27,5 +27,6 @@ nav [aria-pressed=true] { color: #ff547e }
 #itemLog article div, #historyRows article div { color: #ff547e; margin-top: 3px }
 #recheck { float: right; font-size: 12px; padding: 4px 8px }
 #diagnostics { font-size: 12px; color: #bbb; margin: 3px 0 10px; overflow-wrap: anywhere }
+#collectObservationStatus { font-size: 11px; color: #bbb; overflow-wrap: anywhere }
 #reason { color: #ff547e; outline: none }
 #session { font-size: 12px }
