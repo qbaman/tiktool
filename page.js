@@ -143,7 +143,12 @@ function bookmarkInfo(id) {
       ...all('svg', node).map(svg => svg.getAttribute('aria-label'))].map(clean).filter(Boolean).join(' / ').slice(0, 120)
     const e2e = node.getAttribute('data-e2e') || node.querySelector('[data-e2e]')?.getAttribute('data-e2e') || 'no data-e2e'
     const fills = all('path, use, polygon', node).map(path => getComputedStyle(path).fill).filter(Boolean)
-    return {node, label, e2e, fills}
+    const icons = node.matches('svg') ? [node] : all('svg', node).filter(shown)
+    const icon = icons.sort((a, b) => {
+      const ar = a.getBoundingClientRect(), br = b.getBoundingClientRect()
+      return ar.width * ar.height - br.width * br.height
+    })[0] || node
+    return {node, icon, label, e2e, fills}
   }
   const choices = [...candidates].map(describe).filter(item =>
     !/like|follow|share|comment/i.test(item.label + ' ' + item.e2e))
@@ -152,6 +157,7 @@ function bookmarkInfo(id) {
 
   const item = choices[0]
   const control = item.node
+  const icon = item.icon
   const text = item.label.toLowerCase()
   let saved = null
   let source = ''
@@ -166,8 +172,9 @@ function bookmarkInfo(id) {
   else if (/remove from (?:my )?favou?rites?|unsave|saved to favou?rites?|added to favou?rites?/.test(text)) { saved = true; source = 'label' }
   else if (/add to favou?rites?|save to favou?rites?|save video|bookmark this/.test(text)) { saved = false; source = 'label' }
   const rect = control.getBoundingClientRect()
-  const diagnostic = 'route=' + currentId + ' · e2e=' + item.e2e + ' · label=' + (item.label || '(none)') + ' · state=' + (saved == null ? 'unknown' : saved ? 'saved' : 'white') + (source ? ' (' + source + ')' : '') + ' · box=' + [Math.round(rect.x), Math.round(rect.y), Math.round(rect.width), Math.round(rect.height)].join(',') + (item.fills.length ? ' · fill=' + [...new Set(item.fills)].join('|') : '')
-  return {found: true, icon: control, saved, reason: saved == null ? 'Bookmark state is not recognisable' : saved ? 'Saved bookmark found' : 'Bookmark already white', diagnostic}
+  const targetRect = icon.getBoundingClientRect()
+  const diagnostic = 'route=' + currentId + ' · e2e=' + item.e2e + ' · label=' + (item.label || '(none)') + ' · state=' + (saved == null ? 'unknown' : saved ? 'saved' : 'white') + (source ? ' (' + source + ')' : '') + ' · control=' + [Math.round(rect.x), Math.round(rect.y), Math.round(rect.width), Math.round(rect.height)].join(',') + ' · icon=' + [Math.round(targetRect.x), Math.round(targetRect.y), Math.round(targetRect.width), Math.round(targetRect.height)].join(',') + (item.fills.length ? ' · fill=' + [...new Set(item.fills)].join('|') : '')
+  return {found: true, icon, saved, reason: saved == null ? 'Bookmark state is not recognisable' : saved ? 'Saved bookmark found' : 'Bookmark already white', diagnostic}
 }
 
 function bookmark(id) {

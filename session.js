@@ -74,7 +74,8 @@ async function prepare() {
 
 async function next() {
   if (state.phase === 'paused') return
-  if (state.done >= state.limit || !state.queue.length || state.done - state.verified >= 50) {
+  const verificationInterval = state.test ? 1 : 50
+  if (state.done >= state.limit || !state.queue.length || state.done - state.verified >= verificationInterval) {
     await save('Reloading Favourites to check count', 'checking')
     location.assign('/@' + state.handle)
     return
@@ -89,8 +90,7 @@ async function next() {
   state.items ??= []
   state.items.push({id: item.id, url: item.url, creator: item.creator, kind: item.kind, result: 'Opening video'})
   if (state.items.length > 30) state.items.shift()
-  if (item.kind === 'photo') return skip('Photo')
-  const inViewer = /^\/@[\w.]+\/video\/\d+/.test(location.pathname)
+  const inViewer = /^\/@[\w.]+\/(?:video|photo)\/\d+/.test(location.pathname)
   await save('Opening video', 'video')
   if (inViewer && !warning() && document.querySelector('[data-e2e="arrow-right"], [data-e2e="arrow-down"]')) {
     document.dispatchEvent(new KeyboardEvent('keydown', {key: 'ArrowDown', code: 'ArrowDown', bubbles: true}))
@@ -150,7 +150,13 @@ async function video() {
   if (warning() || bookmark(id).saved !== true || (await local.get('state')).state.revision !== state.revision) return pause('Interrupted before click · ' + (bookmark(id).diagnostic || 'bookmark changed'))
   if (bookmark(id).icon !== current.icon || bookmark(id).saved !== true || warning()) return pause('Viewer changed before click · ' + (bookmark(id).diagnostic || 'bookmark changed'))
   if (state.phase !== 'pending') return
-  await trustedPress(current.icon)
+  const input = await trustedPress(current.icon)
+  const network = input?.network || []
+  state.currentDiagnostic += network.length
+    ? ' · API write events=' + network.map(event => event.method + ' ' + event.path + ' HTTP ' + (event.httpStatus ?? 'none') + ' body=' + event.bodyState + ' code=' + (event.bodyCode ?? 'none') + (event.failed ? ' failed' : '')).join(' | ')
+    : ' · API write requests=none observed within 3.5s'
+  if (input?.captureError) state.currentDiagnostic += ' · ' + input.captureError
+  if (last?.id === id) last.diagnostic = state.currentDiagnostic
   if (!await until(() => bookmark(id).saved === false || warning()) || warning())
     return pause(warning() || 'Bookmark did not turn white · ' + (bookmark(id).diagnostic || 'state unavailable'))
   await record('White bookmark · count pending')
@@ -214,7 +220,12 @@ async function checkCount() {
   const expected = state.count - state.done
   if (handle !== state.handle || count !== expected) {
     state.failedCheck = true
-    return pause('Count check failed. Expected ' + expected + ', saw ' + (count ?? 'unknown') + '. Check for reverted saves.')
+    const reason = 'Count check failed after ' + (state.item?.id || 'session') + '. Expected ' + expected + ', saw ' + (count ?? 'unknown') + '. Check for reverted saves.'
+    state.currentDiagnostic = (state.currentDiagnostic || '') + ' · Posts verification expected=' + expected + ' actual=' + (count ?? 'unknown')
+    const last = state.items?.at(-1)
+    if (last?.id === state.item?.id) Object.assign(last, {result: reason, diagnostic: state.currentDiagnostic})
+    if (state.item && state.entry) await record('Count check failed · ' + reason)
+    return pause(reason)
   }
   state.remaining = count
   if (state.batch?.length) {
