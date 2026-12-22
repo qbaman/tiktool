@@ -44,7 +44,7 @@ The content script requires an `isTrusted` click on the bookmark and a white ico
 
 ## How sessions work
 
-- The extension queues links in grid order. It opens the requested video, checks the ID and a yellow bookmark, clicks once and waits for white. It tries ArrowDown where available and loads the exact queued URL for the next check.
+- The extension queues links in grid order. It opens the requested video, checks the ID and bookmark state, clicks once only when the icon fill is yellow, then waits for white. White fill means already unsaved and is never clicked. Fill state takes priority over contradictory TikTok labels. It tries ArrowDown where available and loads the exact queued URL for the next check.
 - Photos, unavailable videos, already white bookmarks and unrecognised controls are logged with each URL, exact reason and diagnostic. The video item list appears in the popup and History, and CSV includes the diagnostic column. The bookmark control lookup waits 10 seconds. An uncertain click pauses the run. A scan can end early if the grid stops loading or contains skipped items.
 - Defaults are 3–7 seconds between removals, a 60–120 second break every 100 and a cap of 250 per Start. Page loads add time. TikTok may still rate-limit activity.
 - Every 50 removals and at completion, tiktool returns to the profile and compares the exact Posts total with the starting total minus observed removals. A mismatch pauses the run. A matching total verifies the batch in aggregate. It cannot prove each individual URL was removed.
