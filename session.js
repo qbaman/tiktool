@@ -19,6 +19,10 @@ async function begin(request) {
   if (prior && !['finished', 'stopped'].includes(prior.phase)) throw Error('Stop the current session first.')
   const owner = await tabKey
   state = {owner, handle, count, revision: prior?.revision, settings: request.settings, done: 0, started: Date.now(), limit: request.limit, skipped: []}
+  if (warning()) throw Error(warning())
+  state.verified = 0
+  await save('Reading Favourites', 'reading')
+  monitor()
   await prepare()
 }
 
@@ -30,8 +34,12 @@ async function prepare() {
 }
 
 async function next() {
-  if (state.done >= state.limit || !state.queue.length)
-    return save('Finished · refresh Favourites to verify the count.', 'finished')
+  if (state.phase === 'paused') return
+  if (state.done >= state.limit || !state.queue.length || state.done - state.verified >= 50) {
+    await save('Reloading Favourites to check count', 'checking')
+    location.assign('/@' + state.handle)
+    return
+  }
   if (warning()) return pause(warning())
   const item = state.queue.shift()
   state.item = item
@@ -64,10 +72,10 @@ async function video() {
     return pause(warning() || 'Bookmark change unconfirmed. Check Favourites.')
   state.done++
   await save('Unsaved', 'delay')
-  const {low, high, every} = state.settings
+  const {low, high, every, restMin, restMax} = state.settings
   const rest = state.done % every === 0 && state.done < state.limit
   if (rest) await save('Taking a break')
-  await wait(1000 * (rest ? 60 + Math.random() * 60 : low + Math.random() * (high - low)))
+  await wait(1000 * (rest ? restMin + Math.random() * (restMax - restMin) : low + Math.random() * (high - low)))
   await next()
 }
 
@@ -84,6 +92,41 @@ async function load() {
   const {state: last} = await local.get('state')
   if (!last || last.owner !== await tabKey) return
   state = last
+  monitor()
+  if (state.phase === 'checking') return checkCount()
   if (state.phase === 'video') await video()
 }
 load().catch(failure)
+async function checkCount() {
+  const self = await until(() => profile().handle || warning(), 15000)
+  if (warning() || self !== state.handle) return pause(warning() || 'Cannot confirm your profile.')
+  if (!profile().posts) {
+    const fav = await until(() => profile().fav)
+    if (!fav || warning()) return pause(warning() || 'Open Favourites manually.')
+    fav.click()
+  }
+  const posts = await until(() => profile().posts)
+  if (!posts || warning()) return pause(warning() || 'Cannot read exact Posts count.')
+  posts.click()
+  await wait(1500)
+  if (warning()) return pause(warning())
+  const {handle, count} = profile()
+  const expected = state.count - state.done
+  if (handle !== state.handle || count !== expected)
+    return pause('Count check failed. Expected ' + expected + ', saw ' + (count ?? 'unknown') + '. Check for reverted saves.')
+  state.verified = state.done
+  if (state.done >= state.limit || !state.queue.length)
+    return save('Finished · ' + state.done + ' verified · ' + count + ' remaining', 'finished')
+  await next()
+}
+
+function monitor() {
+  const timer = setInterval(() => {
+    if (!state || ['finished', 'stopped', 'paused'].includes(state.phase)) return clearInterval(timer)
+    const reason = warning()
+    if (reason) {
+      clearInterval(timer)
+      pause(reason).catch(() => {})
+    }
+  }, 500)
+}
