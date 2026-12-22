@@ -125,7 +125,7 @@ async function video() {
   await record('Attempt pending')
   if (warning() || !bookmark(id).saved || (await local.get('state')).state.revision !== state.revision) return pause('Interrupted before click.')
   if (bookmark(id).icon !== current.icon || !bookmark(id).saved || warning()) return pause('Viewer changed.')
-  current.icon.click()
+  await trustedPress(current.icon)
   if (!await until(() => bookmark(id).saved === false || warning()) || warning())
     return pause(warning() || 'Bookmark change unconfirmed. Check Favourites.')
   await record('White bookmark · count pending')
@@ -233,4 +233,35 @@ async function resume(request) {
   state.interrupted = null
   await save('Rechecking Favourites', 'checking')
   location.reload()
+}
+
+// Check the actual hit target after Chrome displays its debugger banner.
+function bookmarkPoint(revision) {
+  if (state?.phase !== 'pending' || state.revision !== revision || warning()) return null
+  const {icon, saved} = bookmark(state.item.id)
+  if (!saved || !icon.isConnected) return null
+  const rect = icon.getBoundingClientRect()
+  const x = Math.floor(rect.left + rect.width / 2)
+  const y = Math.floor(rect.top + rect.height / 2)
+  return icon.contains(document.elementFromPoint(x, y)) ? {x, y} : null
+}
+
+chrome.runtime.onMessage.addListener((msg, sender, reply) => {
+  if (msg.action === 'locate') reply(bookmarkPoint(msg.revision))
+})
+
+async function trustedPress(icon) {
+  let received = false
+  const revision = state.revision
+  const onClick = event => {
+    if (event.isTrusted && event.composedPath().includes(icon)) received = true
+  }
+  window.addEventListener('click', onClick, true)
+  try {
+    const result = await chrome.runtime.sendMessage({action: 'pressBookmark', revision})
+    if (!result?.sent) throw Error(result?.error || 'No debugger response.')
+    if (!await until(() => received, 1000)) throw Error('Trusted bookmark click unconfirmed.')
+  } finally {
+    window.removeEventListener('click', onClick, true)
+  }
 }

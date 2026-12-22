@@ -36,3 +36,45 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   }).catch(() => reply(false))
   return true
 })
+
+// Accept only an isolated top-frame request for the pending queue entry.
+async function pressBookmark(sender, revision) {
+  const tabId = sender.tab?.id
+  if (!tabId || sender.frameId !== 0 || !sender.documentId) throw Error('Invalid tab.')
+  const target = {tabId}
+  async function validate() {
+    const [{state}, tab] = await Promise.all([
+      chrome.storage.local.get('state'), chrome.tabs.get(tabId)
+    ])
+    if (!tab.active || !(await chrome.windows.get(tab.windowId)).focused ||
+        state?.revision !== revision || state.phase !== 'pending' ||
+        state.owner !== await identify(tabId) || state.input !== 'cdp1' ||
+        !state.item.url.startsWith('https://www.tiktok.com/@') ||
+        tab.url !== sender.url || new URL(tab.url).pathname !== new URL(state.item.url).pathname)
+      throw Error('Session, tab or video changed.')
+  }
+  await validate()
+  await chrome.debugger.attach(target, '1.3')
+  try {
+    const locate = () => chrome.tabs.sendMessage(tabId, {action: 'locate', revision},
+      {documentId: sender.documentId})
+    const point = await locate()
+    if (!point) throw Error('Bookmark obscured or unavailable.')
+    const mouse = (type, buttons) => chrome.debugger.sendCommand(target, 'Input.dispatchMouseEvent',
+      {type, x: point.x, y: point.y, button: 'left', buttons, clickCount: 1})
+    await validate()
+    const again = await locate()
+    if (!again || again.x !== point.x || again.y !== point.y) throw Error('Bookmark moved.')
+    await mouse('mousePressed', 1)
+    await mouse('mouseReleased', 0)
+  } finally {
+    await chrome.debugger.detach(target).catch(() => {})
+  }
+}
+
+chrome.runtime.onMessage.addListener((msg, sender, reply) => {
+  if (msg.action !== 'pressBookmark') return
+  pressBookmark(sender, msg.revision).then(() => reply({sent: true}),
+    error => reply({error: error.message}))
+  return true
+})

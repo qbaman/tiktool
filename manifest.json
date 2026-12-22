@@ -3,7 +3,7 @@
   "name": "tiktool",
   "version": "0.1.0",
   "description": "Review and remove saved TikTok posts in your own browser.",
-  "permissions": ["storage"],
+  "permissions": ["storage", "debugger"],
   "host_permissions": ["https://www.tiktok.com/*"],
   "action": {"default_popup": "popup.html"},
   "background": {"service_worker": "worker.js"},
