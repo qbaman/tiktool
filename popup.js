@@ -185,3 +185,17 @@ showComparison()
 chrome.storage.onChanged.addListener(changes => {
   if (changes.follow || changes.state) showComparison()
 })
+
+el('observe').onclick = async () => {
+  await refresh()
+  if (!await send('observeFriends').catch(() => false))
+    el('friendsHint').textContent = 'Open your profile first.'
+}
+async function showHint() {
+  const {friendsHint} = await chrome.storage.local.get('friendsHint')
+  el('friendsHint').textContent = friendsHint || 'Watch while opening Friends on your profile.'
+}
+chrome.storage.onChanged.addListener(changes => {
+  if (changes.friendsHint) showHint()
+})
+showHint()
