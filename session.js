@@ -1,6 +1,7 @@
 const local = chrome.storage.local
 const tabKey = chrome.runtime.sendMessage('tabKey')
 let state
+let trustedActivationRevision = ''
 async function save(status, phase = state.phase) {
   if (state.phase === 'paused') throw Error('Paused')
   Object.assign(state, {status, phase, updated: Date.now()})
@@ -152,15 +153,20 @@ async function video() {
   if (state.phase !== 'pending') return
   const input = await trustedPress(current.icon)
   const network = input?.network || []
+  state.currentDiagnostic += ' · input=' + (input?.inputMethod || 'unknown')
+  state.currentDiagnostic += ' · trusted-click=' + (input?.trustedClick ? 'confirmed' : 'unconfirmed')
   state.currentDiagnostic += network.length
-    ? ' · API write events=' + network.map(event => event.method + ' ' + event.path + ' HTTP ' + (event.httpStatus ?? 'none') + ' body=' + event.bodyState + ' code=' + (event.bodyCode ?? 'none') + (event.failed ? ' failed' : '')).join(' | ')
-    : ' · API write requests=none observed within 3.5s'
+    ? ' · network events observed=' + network.map(event => (event.kind || 'write') + ' ' + event.method + ' ' + event.host + event.path + ' [' + (event.requestType || 'websocket') + '] HTTP ' + (event.httpStatus ?? 'none') + ' body=' + event.bodyState + ' code=' + (event.bodyCode ?? 'none') + (event.frames ? ' frames=' + event.frames : '') + (event.failed ? ' failed' : '')).join(' | ')
+    : input?.captureActive
+      ? ' · network capture active across hosts and methods · no HTTP writes, API requests or WebSocket frames observed within ' + input.captureWindowMs + 'ms'
+      : ' · network write capture unavailable'
   if (input?.captureError) state.currentDiagnostic += ' · ' + input.captureError
   if (last?.id === id) last.diagnostic = state.currentDiagnostic
   if (!await until(() => bookmark(id).saved === false || warning()) || warning())
     return pause(warning() || 'Bookmark did not turn white · ' + (bookmark(id).diagnostic || 'state unavailable'))
+  state.currentDiagnostic += ' · post-input ' + (bookmark(id).diagnostic || 'white bookmark state confirmed')
   await record('White bookmark · count pending')
-  if (last?.id === id) Object.assign(last, {result: 'Bookmark turned white · waiting for count check', diagnostic: bookmark(id).diagnostic})
+  if (last?.id === id) Object.assign(last, {result: 'Bookmark turned white · waiting for count check', diagnostic: state.currentDiagnostic})
   ;(state.batch ??= []).push(state.entry)
   state.done++
   await save('White bookmark · count pending', 'delay')
@@ -301,8 +307,9 @@ async function resume(request) {
 // Check the actual hit target after Chrome displays its debugger banner.
 function bookmarkPoint(revision) {
   if (state?.phase !== 'pending' || state.revision !== revision || warning()) return null
-  const {icon, saved, controlType} = bookmark(state.item.id)
-  if (!saved || !icon.isConnected) return null
+  const {icon, saved, controlType, found} = bookmark(state.item.id)
+  if (!found || !icon.isConnected) return null
+  if (saved !== true) return {saved, controlType}
   const rect = icon.getBoundingClientRect()
   const x = Math.floor(rect.left + rect.width / 2)
   const y = Math.floor(rect.top + rect.height / 2)
@@ -311,21 +318,36 @@ function bookmarkPoint(revision) {
 
 chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   if (msg.action === 'locate') reply(bookmarkPoint(msg.revision))
+  if (msg.action === 'focusBookmark') {
+    if (state?.phase !== 'pending' || state.revision !== msg.revision || warning()) return reply({focused: false})
+    const info = bookmark(state.item.id)
+    if (info.saved !== true || !info.control?.isConnected) return reply({focused: false})
+    try { info.control.focus({preventScroll: true}) } catch {}
+    const active = document.activeElement
+    reply({focused: active === info.control || info.control.contains(active), controlType: info.controlType})
+  }
+  if (msg.action === 'bookmarkActivation') reply({clicked: trustedActivationRevision === msg.revision})
 })
 
 async function trustedPress(icon) {
   let received = false
   const revision = state.revision
+  trustedActivationRevision = ''
   const onClick = event => {
     const live = bookmark(state.item.id)
     const path = event.composedPath()
-    if (event.isTrusted && (path.includes(icon) || (live.found && path.includes(live.icon)))) received = true
+    if (event.isTrusted && (path.includes(icon) || (live.found &&
+        (path.includes(live.icon) || path.includes(live.control))))) {
+      received = true
+      trustedActivationRevision = revision
+    }
   }
   window.addEventListener('click', onClick, true)
   try {
     const result = await chrome.runtime.sendMessage({action: 'pressBookmark', revision})
     if (!result?.sent) throw Error(result?.error || 'No debugger response.')
-    if (!await until(() => received, 1000)) throw Error('Trusted bookmark click unconfirmed.')
+    const trustedClick = await until(() => received, 1000)
+    return {...result, trustedClick: !!trustedClick}
   } finally {
     window.removeEventListener('click', onClick, true)
   }

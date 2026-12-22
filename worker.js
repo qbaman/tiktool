@@ -37,9 +37,28 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   return true
 })
 
-// Keep only safe summaries of same-origin API writes during one bookmark
-// action. Never retain headers, request bodies, response text or query strings.
+// Keep only redacted network summaries during one bookmark action. Never retain
+// headers, request bodies, response text or query strings.
 const activeNetworkCaptures = new Map()
+const captureWindowMs = 8000
+function redactedHost(hostname) {
+  return hostname.split('.').map(part => /^[A-Za-z0-9_-]{24,}$/.test(part) ? ':redacted' : part).join('.')
+}
+function redactedPath(pathname) {
+  let redactNext = false
+  const secretMarker = /^(?:token|access[_-]?token|auth|session|secret|key|signature|sig|ticket|credential)$/i
+  return pathname.split('/').map(part => {
+    if (!part) return part
+    if (redactNext) { redactNext = false; return ':redacted' }
+    if (secretMarker.test(part)) { redactNext = true; return part }
+    if (part.startsWith('@') || part.includes('.') || /^\d+$/.test(part) || /^[0-9a-f]{8}-[0-9a-f-]{27,}$/i.test(part) ||
+        (part.length >= 12 && /^[A-Za-z0-9_-]+$/.test(part))) return ':redacted'
+    return part
+  }).join('/')
+}
+function safeHost(url) {
+  return redactedHost(url.hostname) + (url.port ? ':' + url.port : '')
+}
 function safeBodyCode(payload) {
   try {
     const text = payload.base64Encoded
@@ -63,17 +82,33 @@ function safeBodyCode(payload) {
 async function captureNetworkEvent(source, method, params) {
   const capture = activeNetworkCaptures.get(source.tabId)
   if (!capture) return
+  if (method === 'Network.webSocketCreated') {
+    try {
+      const url = new URL(params.url)
+      capture.webSockets.set(params.requestId, {host: safeHost(url), path: redactedPath(url.pathname)})
+    } catch {}
+    return
+  }
+  if (method === 'Network.webSocketFrameSent') {
+    const socket = capture.webSockets.get(params.requestId) || {host: 'unknown', path: '(websocket)'}
+    const item = capture.webSocketWrites.get(params.requestId) || {...socket, method: 'WS-FRAME',
+      httpStatus: null, bodyState: 'frame-sent', bodyCode: null, failed: false, frames: 0}
+    item.frames++
+    capture.webSocketWrites.set(params.requestId, item)
+    return
+  }
   if (method === 'Network.requestWillBeSent') {
     let url
     try { url = new URL(params.request?.url) } catch { return }
-    if (url.origin !== 'https://www.tiktok.com' ||
-        !/^\/(?:api|aweme\/v\d+)\//.test(url.pathname)) return
-    const requestMethod = String(params.request.method || 'GET').toUpperCase()
-    if (!['POST', 'PUT', 'PATCH', 'DELETE'].includes(requestMethod) && !/(?:collect|favou?rite|bookmark|save)/i.test(url.pathname)) return
-    const path = url.pathname.split('/').map(part =>
-      /^\d{12,}$/.test(part) || /^[A-Za-z0-9_-]{16,}$/.test(part) ? ':redacted' : part).join('/')
-    capture.requests.set(params.requestId, {method: requestMethod, path, httpStatus: null,
-      bodyState: 'pending', bodyCode: null, failed: false})
+    const requestMethod = String(params.request?.method || 'GET').toUpperCase()
+    const writeMethod = !['GET', 'HEAD', 'OPTIONS'].includes(requestMethod)
+    const writeLikeGet = requestMethod === 'GET' && /(?:collect|favou?rite|bookmark|save)/i.test(url.pathname)
+    const apiRequest = ['Fetch', 'XHR', 'Other', 'Ping'].includes(params.type)
+    if (!writeMethod && !writeLikeGet && !apiRequest) return
+    if (!['http:', 'https:'].includes(url.protocol)) return
+    capture.requests.set(params.requestId, {method: requestMethod, host: safeHost(url), path: redactedPath(url.pathname),
+      requestType: String(params.type || 'unknown'), kind: writeMethod || writeLikeGet ? 'write' : 'request',
+      httpStatus: null, bodyState: 'pending', bodyCode: null, failed: false})
   } else {
     const item = capture.requests.get(params.requestId)
     if (!item) return
@@ -136,11 +171,13 @@ async function pressBookmark(sender, revision) {
     throw Error('Debugger attach failed · tab ' + tabId + ' · ' + (error?.message || String(error)))
   }
   try {
-    const capture = {requests: new Map()}
+    const capture = {requests: new Map(), webSockets: new Map(), webSocketWrites: new Map()}
     let captureError = ''
+    let captureActive = false
     try {
       await chrome.debugger.sendCommand(target, 'Network.enable')
       activeNetworkCaptures.set(tabId, capture)
+      captureActive = true
     } catch (error) {
       captureError = 'Network capture unavailable · ' + (error?.message || String(error))
     }
@@ -150,8 +187,8 @@ async function pressBookmark(sender, revision) {
     if (!point || point.saved !== true) throw Error('Bookmark obscured, unavailable or no longer saved.')
     const sameControl = (left, right) => !!left && !!right && left.saved === true && right.saved === true && left.controlType === right.controlType
     const controlReport = target => target ? 'control=' + target.controlType + ' state=' + target.saved : 'control unavailable'
-    const mouse = (type, buttons) => chrome.debugger.sendCommand(target, 'Input.dispatchMouseEvent',
-      {type, x: point.x, y: point.y, button: 'left', buttons, clickCount: 1})
+    const mouse = (type, buttons, at = point) => chrome.debugger.sendCommand(target, 'Input.dispatchMouseEvent',
+      {type, x: at.x, y: at.y, button: 'left', buttons, clickCount: 1, pointerType: 'mouse'})
     // Recheck the active tab, session and expected route. Chrome may keep the
     // TikTok window unfocused when Muse drives it in the background.
     await validate()
@@ -159,25 +196,63 @@ async function pressBookmark(sender, revision) {
     if (!sameControl(point, beforeHover))
       throw Error('Bookmark control or saved state changed before hover · expected ' + controlReport(point) + ' · actual ' + controlReport(beforeHover))
     point = beforeHover
-    await chrome.debugger.sendCommand(target, 'Input.dispatchMouseEvent',
-      {type: 'mouseMoved', x: point.x, y: point.y, button: 'none', buttons: 0})
-    await new Promise(resolve => setTimeout(resolve, 180))
-    const hovered = await locate()
-    if (!sameControl(point, hovered))
-      throw Error('Bookmark control disappeared or state changed after hover · expected ' + controlReport(point) + ' · actual ' + controlReport(hovered))
-    // Hover may expand a panel and move the icon. Use the fresh centre returned
-    // by the content script even when its coordinates changed.
-    point = hovered
-    await validate()
-    const ready = await locate()
-    if (!sameControl(point, ready))
-      throw Error('Bookmark control disappeared or state changed before click · expected ' + controlReport(point) + ' · actual ' + controlReport(ready))
-    point = ready
-    await mouse('mousePressed', 1)
-    await mouse('mouseReleased', 0)
-    await new Promise(resolve => setTimeout(resolve, 3500))
-    const network = [...capture.requests.values()].map(item => ({...item}))
-    return {network, captureError}
+    capture.requests.clear()
+    capture.webSocketWrites.clear()
+    let inputMethod = 'mouse-path'
+    let focus = null
+    try {
+      focus = await chrome.tabs.sendMessage(tabId, {action: 'focusBookmark', revision},
+        {documentId: sender.documentId})
+    } catch {}
+    if (focus?.focused) {
+      inputMethod = 'enter-then-mouse-path'
+      await validate()
+      const afterFocus = await locate()
+      if (!sameControl(point, afterFocus))
+        throw Error('Bookmark control disappeared or state changed after focus · expected ' + controlReport(point) + ' · actual ' + controlReport(afterFocus))
+      point = afterFocus
+      try {
+        await chrome.debugger.sendCommand(target, 'Input.dispatchKeyEvent',
+          {type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13})
+        await chrome.debugger.sendCommand(target, 'Input.dispatchKeyEvent',
+          {type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13})
+        const activation = await chrome.tabs.sendMessage(tabId, {action: 'bookmarkActivation', revision},
+          {documentId: sender.documentId})
+        if (activation?.clicked) inputMethod = 'focused-enter'
+      } catch { inputMethod = 'enter-error-then-mouse-path' }
+    }
+
+    if (inputMethod !== 'focused-enter') {
+      const keyboardCheck = await locate()
+      if (keyboardCheck?.saved === false) inputMethod = 'keyboard-state-changed'
+      else if (!sameControl(point, keyboardCheck))
+        throw Error('Bookmark control disappeared or state changed after keyboard check · expected ' + controlReport(point) + ' · actual ' + controlReport(keyboardCheck))
+      else {
+        point = keyboardCheck
+        const path = [
+          {x: point.x - 12, y: point.y - 8},
+          {x: point.x - 5, y: point.y - 3},
+          {x: point.x, y: point.y}
+        ]
+        for (const at of path) await chrome.debugger.sendCommand(target, 'Input.dispatchMouseEvent',
+          {type: 'mouseMoved', x: at.x, y: at.y, button: 'none', buttons: 0, pointerType: 'mouse'})
+        await new Promise(resolve => setTimeout(resolve, 350))
+        const hovered = await locate()
+        if (!sameControl(point, hovered))
+          throw Error('Bookmark control disappeared or state changed after pointer path · expected ' + controlReport(point) + ' · actual ' + controlReport(hovered))
+        point = hovered
+        await validate()
+        const ready = await locate()
+        if (!sameControl(point, ready))
+          throw Error('Bookmark control disappeared or state changed before click · expected ' + controlReport(point) + ' · actual ' + controlReport(ready))
+        point = ready
+        await mouse('mousePressed', 1)
+        await mouse('mouseReleased', 0)
+      }
+    }
+    await new Promise(resolve => setTimeout(resolve, captureWindowMs))
+    const network = [...capture.requests.values(), ...capture.webSocketWrites.values()].map(item => ({...item}))
+    return {network, captureError, captureActive, captureWindowMs, inputMethod}
   } finally {
     activeNetworkCaptures.delete(tabId)
     await chrome.debugger.sendCommand(target, 'Network.disable').catch(() => {})

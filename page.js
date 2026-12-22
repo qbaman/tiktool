@@ -174,7 +174,7 @@ function bookmarkInfo(id) {
   const rect = control.getBoundingClientRect()
   const targetRect = icon.getBoundingClientRect()
   const diagnostic = 'route=' + currentId + ' · e2e=' + item.e2e + ' · label=' + (item.label || '(none)') + ' · state=' + (saved == null ? 'unknown' : saved ? 'saved' : 'white') + (source ? ' (' + source + ')' : '') + ' · control=' + [Math.round(rect.x), Math.round(rect.y), Math.round(rect.width), Math.round(rect.height)].join(',') + ' · icon=' + [Math.round(targetRect.x), Math.round(targetRect.y), Math.round(targetRect.width), Math.round(targetRect.height)].join(',') + (item.fills.length ? ' · fill=' + [...new Set(item.fills)].join('|') : '')
-  return {found: true, icon, saved, controlType: item.e2e, reason: saved == null ? 'Bookmark state is not recognisable' : saved ? 'Saved bookmark found' : 'Bookmark already white', diagnostic}
+  return {found: true, control, icon, saved, controlType: item.e2e, reason: saved == null ? 'Bookmark state is not recognisable' : saved ? 'Saved bookmark found' : 'Bookmark already white', diagnostic}
 }
 
 function bookmark(id) {
