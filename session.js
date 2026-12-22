@@ -171,7 +171,7 @@ function failure(error) {
 chrome.runtime.onMessage.addListener((message, sender, reply) => {
   if (!['begin', 'resume'].includes(message.action)) return
   const action = message.action === 'begin' ? begin : resume
-  action(message).then(() => reply({}), error => reply({error: error.message}))
+  action(message).then(result => reply(result || {}), error => reply({error: error.message}))
   return true
 })
 
@@ -182,6 +182,12 @@ async function load() {
   state = last
   monitor()
   if (state.phase === 'checking') return checkCount()
+  if (state.phase === 'resume-navigation') {
+    if (location.pathname.replace(/\/$/, '') !== '/@' + state.handle)
+      return pause('Resume navigation mismatch · expected /@' + state.handle + ' · current ' + location.pathname)
+    await save('Checking Favourites count before resume', 'checking')
+    return checkCount()
+  }
   if (state.phase === 'video') {
     const elapsed = Math.round((Date.now() - state.updated) / 1000)
     if (elapsed > 120) return pause('Navigation expired after ' + elapsed + 's · expected ' + state.item.url + ' · current ' + location.href)
@@ -242,19 +248,39 @@ async function resume(request) {
   const {state: prior} = await local.get('state')
   const {handle, count} = profile()
   if (prior?.input !== 'cdp1' || prior.failedCheck) throw Error('Stop this session and run a fresh Test 10.')
-  if (!prior || prior.revision !== request.revision || handle !== prior.handle ||
-      count !== request.count || warning()) throw Error(warning() || 'Session or profile changed.')
+  if (!prior || prior.phase !== 'paused' || prior.revision !== request.revision || warning())
+    throw Error(warning() || 'Session is no longer paused. Reopen tiktool.')
   if (prior.missing && !request.fromTop) throw Error('Marker confirmation required.')
-  if (count !== prior.count - prior.done)
-    throw Error('Count mismatch. Stop and review history before a new session.')
+  if (handle !== prior.handle || count == null) {
+    if (!request.navigate || location.origin !== 'https://www.tiktok.com')
+      throw Error('Open TikTok in this tab to return to Favourites automatically.')
+    state = {...prior, phase: 'resume-navigation', owner: await tabKey,
+      started: prior.started + Date.now() - prior.updated}
+    if (state.interrupted === 'video' || state.interrupted === 'pending') {
+      const reason = 'Interrupted before resume · review manually'
+      state.skipped.push({url: state.item.url, id: state.item.id, reason, diagnostic: state.currentDiagnostic || ''})
+      const last = state.items?.at(-1)
+      if (last?.id === state.item.id) Object.assign(last, {result: reason, diagnostic: state.currentDiagnostic || ''})
+      await record(reason)
+    }
+    state.interrupted = null
+    await save('Returning to Favourites to verify count before resume', 'resume-navigation')
+    setTimeout(() => location.assign('/@' + state.handle), 0)
+    return {navigating: true}
+  }
+  if (count !== request.count || count !== prior.count - prior.done)
+    throw Error('Count mismatch. Expected ' + (prior.count - prior.done) + ', saw ' + count + '. Stop and review history before a new session.')
   state = {...prior, phase: 'resuming', owner: await tabKey, started: prior.started + Date.now() - prior.updated}
   if (state.missing) {
     state.marker = null
     state.missing = false
   }
   if (state.interrupted === 'video' || state.interrupted === 'pending') {
-    state.skipped.push({url: state.item.url, reason: 'Interrupted'})
-    await record('Interrupted · review manually')
+    const reason = 'Interrupted before resume · review manually'
+    state.skipped.push({url: state.item.url, id: state.item.id, reason, diagnostic: state.currentDiagnostic || ''})
+    const last = state.items?.at(-1)
+    if (last?.id === state.item.id) Object.assign(last, {result: reason, diagnostic: state.currentDiagnostic || ''})
+    await record(reason)
   }
   state.interrupted = null
   await save('Rechecking Favourites', 'checking')

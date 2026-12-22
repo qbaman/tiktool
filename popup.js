@@ -58,7 +58,8 @@ async function render() {
   el('gate').textContent = passed ? 'Test 10 passed for @' + passed : 'Start locked until Test 10 verifies a drop of 10.'
   if (!state) return
   const ended = ['stopped', 'finished'].includes(state.phase)
-  el('resume').hidden = ended
+  el('resume').hidden = ended || state.phase === 'resume-navigation'
+  el('resume').disabled = state.phase !== 'paused'
   el('start').disabled = !ended || !passed
   el('test').disabled = !ended
   el('pause').disabled = !running(state)
@@ -170,17 +171,23 @@ el('clear').onclick = async () => {
   el('recent').textContent = 'History cleared.'
 }
 el('resume').onclick = async () => {
-  const {state} = await chrome.storage.local.get('state')
-  if (running(state)) await control('paused')
   const {state: paused} = await chrome.storage.local.get('state')
-  if (paused.phase !== 'paused') return
+  if (paused?.phase !== 'paused') return
+  if (paused.failedCheck) return alert('This count check failed. Stop and review History before starting a fresh Test 10.')
   const {handle, count} = await refresh()
-  if (handle !== paused.handle || count == null)
-    return alert('Open @' + paused.handle + ' → Favourites → Posts and click Resume again.')
+  if (handle !== paused.handle || count == null) {
+    const expected = paused.count - paused.done
+    const marker = paused.missing ? ' The marker was missing, so this includes newer saves.' : ''
+    if (!confirm('Resume @' + paused.handle + '? Tiktool will return to Favourites and verify the exact Posts count before continuing. Expected ' + expected + '.' + marker + ' No more videos will be clicked unless the count matches. Unsaving is irreversible.')) return
+    const result = await send({action: 'resume', revision: paused.revision, fromTop: !!paused.missing, navigate: true}).catch(error => ({error: error.message}))
+    if (result?.error) alert(result.error)
+    else el('status').textContent = 'Returning to Favourites and checking the count before resume.'
+    return
+  }
   const message = paused.missing ? 'Marker not found. Start from the top, including newer saves?' :
     'Resume with up to ' + (paused.limit - paused.done) + ' more removals?'
   if (!confirm('@' + handle + ' · ' + count + ' favourites. ' + message + ' Unsaving is irreversible.')) return
-  const result = await send({action: 'resume', count, revision: paused.revision, fromTop: !!paused.missing})
+  const result = await send({action: 'resume', count, revision: paused.revision, fromTop: !!paused.missing, navigate: true})
   if (result?.error) alert(result.error)
 }
 const followView = el('followView')
