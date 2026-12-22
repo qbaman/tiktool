@@ -42,18 +42,36 @@ async function pressBookmark(sender, revision) {
   const tabId = sender.tab?.id
   if (!tabId || sender.frameId !== 0 || !sender.documentId) throw Error('Invalid tab.')
   const target = {tabId}
-  async function validate() {
+  const route = raw => {
+    try {
+      const url = new URL(raw)
+      return {origin: url.origin, path: url.pathname.replace(/\/+$/, '') || '/'}
+    } catch { return {origin: '(invalid)', path: String(raw || '(missing)').slice(0, 100)} }
+  }
+  async function validate(requireFocus) {
     const [{state}, tab] = await Promise.all([
       chrome.storage.local.get('state'), chrome.tabs.get(tabId)
     ])
-    if (!tab.active || !(await chrome.windows.get(tab.windowId)).focused ||
-        state?.revision !== revision || state.phase !== 'pending' ||
-        state.owner !== await identify(tabId) || state.input !== 'cdp1' ||
-        !state.item.url.startsWith('https://www.tiktok.com/@') ||
-        tab.url !== sender.url || new URL(tab.url).pathname !== new URL(state.item.url).pathname)
-      throw Error('Session, tab or video changed.')
+    const expected = route(state?.item?.url)
+    const actualTab = route(tab.url)
+    const actualDocument = route(sender.url)
+    const owner = await identify(tabId)
+    const reasons = []
+    if (!tab.active) reasons.push('tab inactive')
+    if (requireFocus && !(await chrome.windows.get(tab.windowId)).focused) reasons.push('Chrome window unfocused')
+    if (state?.revision !== revision) reasons.push('revision expected ' + revision + ' got ' + (state?.revision || '(none)'))
+    if (state?.phase !== 'pending') reasons.push('phase expected pending got ' + (state?.phase || '(none)'))
+    if (state?.owner !== owner) reasons.push('owner expected current tab got ' + (state?.owner || '(none)'))
+    if (state?.input !== 'cdp1') reasons.push('input mode expected cdp1 got ' + (state?.input || '(none)'))
+    if (!state?.item?.url) reasons.push('queued video missing')
+    else if (expected.origin !== 'https://www.tiktok.com') reasons.push('expected origin ' + expected.origin + ' is not TikTok')
+    if (actualTab.origin !== expected.origin || actualTab.path !== expected.path)
+      reasons.push('tab URL expected ' + expected.origin + expected.path + ' got ' + actualTab.origin + actualTab.path)
+    if (actualDocument.origin !== expected.origin || actualDocument.path !== expected.path)
+      reasons.push('content URL expected ' + expected.origin + expected.path + ' got ' + actualDocument.origin + actualDocument.path)
+    if (reasons.length) throw Error('Bookmark input blocked · tab ' + tabId + ' · ' + reasons.join(' · '))
   }
-  await validate()
+  await validate(true)
   await chrome.debugger.attach(target, '1.3')
   try {
     const locate = () => chrome.tabs.sendMessage(tabId, {action: 'locate', revision},
@@ -62,7 +80,10 @@ async function pressBookmark(sender, revision) {
     if (!point) throw Error('Bookmark obscured or unavailable.')
     const mouse = (type, buttons) => chrome.debugger.sendCommand(target, 'Input.dispatchMouseEvent',
       {type, x: point.x, y: point.y, button: 'left', buttons, clickCount: 1})
-    await validate()
+    // Attaching DevTools can move focus to Chrome's debugger notice. The
+    // focused-window requirement was checked before attach; still recheck the
+    // live session, active tab and expected video route before sending input.
+    await validate(false)
     const again = await locate()
     if (!again || again.x !== point.x || again.y !== point.y) throw Error('Bookmark moved.')
     await mouse('mousePressed', 1)
