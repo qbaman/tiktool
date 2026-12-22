@@ -3,7 +3,9 @@ const tabKey = chrome.runtime.sendMessage('tabKey')
 let state
 async function save(status, phase = state.phase) {
   Object.assign(state, {status, phase, updated: Date.now()})
-  await local.set({state})
+  const revision = await chrome.runtime.sendMessage({commit: state, previous: state.revision})
+  if (!revision) throw Error('Session changed. Reopen the popup.')
+  state.revision = revision
 }
 async function pause(reason) {
   await save(reason, 'paused')
@@ -13,8 +15,10 @@ async function begin(request) {
   const {handle, count} = profile()
   if (!handle || count == null || !count || handle !== request.handle || count !== request.count)
     throw Error('Profile or count changed. Reopen Favourites → Posts.')
+  const {state: prior} = await local.get('state')
+  if (prior && !['finished', 'stopped'].includes(prior.phase)) throw Error('Stop the current session first.')
   const owner = await tabKey
-  state = {owner, handle, count, done: 0, started: Date.now(), limit: Math.min(count, 10), skipped: []}
+  state = {owner, handle, count, revision: prior?.revision, settings: request.settings, done: 0, started: Date.now(), limit: request.limit, skipped: []}
   await prepare()
 }
 
@@ -52,17 +56,23 @@ async function video() {
   await save('Checking bookmark', 'pending')
   const current = bookmark(id)
   if (!current.saved || warning()) return pause(warning() || 'Bookmark changed.')
+  if ((await local.get('state')).state.revision !== state.revision) return
+  if (warning() || bookmark(id).icon !== current.icon || !bookmark(id).saved)
+    return pause(warning() || 'Viewer changed.')
   current.icon.click()
   if (!await until(() => bookmark(id).saved === false || warning()) || warning())
     return pause(warning() || 'Bookmark change unconfirmed. Check Favourites.')
   state.done++
   await save('Unsaved', 'delay')
-  await wait(5000)
+  const {low, high, every} = state.settings
+  const rest = state.done % every === 0 && state.done < state.limit
+  if (rest) await save('Taking a break')
+  await wait(1000 * (rest ? 60 + Math.random() * 60 : low + Math.random() * (high - low)))
   await next()
 }
 
 function failure(error) {
-  if (state) return pause(error.message)
+  if (state) return pause(error.message).catch(() => {})
 }
 chrome.runtime.onMessage.addListener((message, sender, reply) => {
   if (message.action !== 'begin') return

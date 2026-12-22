@@ -21,10 +21,15 @@ refresh()
 async function start(test) {
   const {handle, count} = await refresh()
   if (!count) return el('status').textContent = 'Open Favourites → Posts with an exact count.'
-  const limit = Math.min(count, 10)
+  const settings = Object.fromEntries(fields.map(id => [id, Number(el(id).value)]))
+  if (Object.values(settings).some(n => !Number.isSafeInteger(n) || n < 1 || n > 86400)
+    || settings.low > settings.high || settings.restMin > settings.restMax)
+    return el('status').textContent = 'Use positive whole numbers and ordered ranges.'
+  await chrome.storage.local.set({settings})
+  const limit = Math.min(count, test ? 10 : settings.cap)
   if (!confirm('@' + handle + ' has ' + count + ' favourite posts. Remove up to ' + limit +
     '? Unsaving is irreversible. Test 10 is recommended first.')) return
-  const result = await send({action: 'begin', handle, count, limit})
+  const result = await send({action: 'begin', handle, count, limit, settings})
   if (result?.error) el('status').textContent = result.error
 }
 el('test').onclick = () => start(true)
@@ -32,7 +37,27 @@ async function render() {
   const {state} = await chrome.storage.local.get('state')
   if (!state) return
   el('status').textContent = state.status
-  el('stats').textContent = state.done + ' unsaved · ' + state.skipped.length + ' skipped'
+  const seconds = Math.floor(((running(state) ? Date.now() : state.updated) - state.started) / 1000)
+  const pace = seconds ? Math.round(3600 * state.done / seconds) : 0
+  el('stats').textContent = state.done + ' unsaved · ' + state.skipped.length + ' skipped · ' +
+    Math.floor(seconds / 60) + 'm ' + seconds % 60 + 's · ' + pace + '/h'
 }
 chrome.storage.onChanged.addListener(render)
 render()
+const fields = ['low', 'high', 'every', 'restMin', 'restMax', 'cap']
+chrome.storage.local.get('settings').then(({settings}) => {
+  if (settings) for (const id of fields) el(id).value = settings[id]
+})
+function running(s) {
+  return !['stopped', 'finished', 'paused'].includes(s.phase)
+}
+async function control(phase) {
+  const {state} = await chrome.storage.local.get('state')
+  if (!state || (!running(state) && !(phase === 'stopped' && state.phase === 'paused'))) return
+  const commit = {...state, phase, updated: Date.now(), status: phase === 'paused' ? 'Paused' : 'Stopped'}
+  if (!await chrome.runtime.sendMessage({commit, previous: state.revision})) await control(phase)
+}
+el('start').onclick = () => start(false)
+el('pause').onclick = () => control('paused')
+el('stop').onclick = () => control('stopped')
+setInterval(render, 1000)
