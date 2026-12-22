@@ -16,9 +16,9 @@ function accountEvidence(route) {
     const user = data && JSON.parse(data.textContent)?.__DEFAULT_SCOPE__?.['webapp.app-context']?.user
     signedIn = user?.uniqueId?.toLowerCase()
   } catch { /* Some layouts do not provide app context. */ }
-  const links = all('a[href][data-e2e="nav-profile"], [data-e2e="nav-profile"] a[href], nav a[href], aside a[href], a[aria-label="Profile" i]')
+  const links = all('a[href][data-e2e="nav-profile"], [data-e2e="nav-profile"] a[href], nav a[href], aside a[href], a[href]:has([data-e2e="nav-profile"]), a[href][aria-label="Profile" i]')
     .filter(a => a.origin === location.origin && shown(a) &&
-      (a.closest('[data-e2e="nav-profile"]') || labels(a).some(s => /^(?:my )?profile$/i.test(s))))
+      (a.closest('[data-e2e="nav-profile"]') || a.querySelector('[data-e2e="nav-profile"]') || labels(a).some(s => /^(?:my )?profile$/i.test(s))))
   const owners = new Set([signedIn, ...links.map(a => profilePath(a.pathname))].filter(Boolean))
   if (owners.size > 1 || (owners.size && !owners.has(route))) return {source: 'Account mismatch'}
   if (owners.has(route)) return {handle: route, source: signedIn ? 'Signed-in account' : 'Profile link'}
@@ -54,6 +54,7 @@ function profile() {
       if (/^posts(?:\b|\d)/i.test(label) && label.length <= 32) postsLabel ??= node
       // Some layouts render the count and both labels as siblings in one row.
       const row = label.match(/^(posts\s*[:·]?\s*\(?[\d, ]+\)?)\s*collections\s*\(?[\d, ]+\)?$/i)
+      if (row && !collections) collections = node
       const match = (row?.[1] || label).match(exactPosts)
       if (match) matches.push({node: row && postsLabel && node.contains(postsLabel) ? postsLabel : node, count: Number(match[1].replace(/[ ,]/g, ''))})
     }
@@ -64,9 +65,10 @@ function profile() {
   const posts = matches[0]?.node
   debug.posts = count
   const activeFav = !!fav && !fav.closest(inactive) && !liked &&
-    (fav.closest(selected) || collections || (posts && !posts.closest(inactive)))
+    (fav.closest(selected) || collections)
   debug.tab = liked ? 'Liked' : !fav ? 'Favourites missing' : !activeFav ? 'Favourites inactive' :
-    collections?.closest(selected) || (posts || postsLabel)?.closest(inactive) ? 'Collections' : 'Favourites'
+    (collections && !collections.contains(posts) && collections.closest(selected)) ||
+    (posts || postsLabel)?.closest(inactive) ? 'Collections' : 'Favourites'
   const result = {...account, debug, fav: account.handle ? fav : undefined}
   if (!account.handle) debug.reason = account.source
   else if (!activeFav) debug.reason = 'Select Favourites on your profile.'
