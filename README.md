@@ -4,7 +4,7 @@ A local Chrome extension for testing TikTok bookmark removal and comparing your 
 
 [by aman](https://qbaman.xyz/)
 
-**Experimental · bulk unsaving unverified.** In the first live trial all ten bookmarks turned white, but the refreshed Posts count stayed at 6,160 and the top bookmark was yellow again. Zero removals were confirmed. A prior manual removal did persist. The new input method still needs its own live Test 10.
+**Experimental · bulk unsaving unverified.** In the v0.1.7 live trial a bookmark turned white and `POST /api/item/collect/` returned HTTP 200 with code 0, but Posts stayed at 6,160 after refresh and the bookmark was saved again. A prior manual removal did persist. The action fields and manual request still need comparison in Aman's Chrome.
 
 ## Install
 
@@ -18,7 +18,7 @@ A local Chrome extension for testing TikTok bookmark removal and comparing your 
 3. Click **Load unpacked** and choose the cloned `tiktool` folder containing `manifest.json`. No build step is needed.
 4. Pin tiktool. Sign in directly at [TikTok](https://www.tiktok.com/) and refresh the tab after installing. The current page reader expects English labels.
 
-For updates, replace the files in the loaded extension folder with this repository's latest `main` or download the current ZIP, then click Reload on the extension card. This build identifies as v0.1.7. Chrome may require you to re-enable the extension and accept the debugger permission. Stop any session left over from the previous version.
+For updates, replace the files in the loaded extension folder with this repository's latest `main` or download the current ZIP, then click Reload on the extension card. This build identifies as v0.1.8. Chrome may require you to re-enable the extension and accept the debugger permission. Stop any session left over from the previous version.
 
 ## Input choice
 
@@ -46,15 +46,19 @@ The content script requires an `isTrusted` click on the bookmark and a white ico
 
 - The extension queues links in grid order. It opens the requested video or photo and checks the ID and bookmark state. It sends input only when the icon fill is yellow; white fill means already unsaved and is never clicked. A trusted keyboard activation prevents a second pointer attempt. If Enter did not activate the bookmark, it sends a pointer path and one press/release at the freshly read SVG centre, then waits for white. Fill state takes priority over contradictory TikTok labels. It tries ArrowDown where available and loads the exact queued URL for the next check.
 - Unavailable posts, already white bookmarks and unrecognised controls are logged with each URL, exact reason and diagnostic. The video item list appears in the popup and History, and CSV includes the diagnostic column. The bookmark control lookup waits 10 seconds. An uncertain click pauses the run. A scan can end early if the grid stops loading or contains skipped items.
-- During an input attempt, the debugger watches all non-read HTTP methods across hosts, save-like GET paths, Fetch/XHR/other API requests and outbound WebSocket frames for eight seconds. Item diagnostics keep only the method, host, redacted path, HTTP status, response type and whitelisted numeric body code. Queries, headers, request bodies and raw response text are not retained. A missing request, failed request, empty response or HTTP/body code is visible in the popup and CSV. Captured events can include unrelated page activity; they show whether a matching request was observed, not whether TikTok persisted the change.
+- During an input attempt, the debugger watches all non-read HTTP methods across hosts, save-like GET paths, Fetch/XHR/other API requests and outbound WebSocket frames for eight seconds. For `/api/item/collect/` only, it also records safe action/type values, whether an item ID was present, HTTP and body status codes, and recognised collect-state fields. It never records the item ID value, query strings, tokens, cookies, signatures, headers, request bodies or raw response text. Other captured events keep only the method, host, redacted path, HTTP status, response type and whitelisted numeric body code. Captured events can include unrelated page activity; they show what was observed, not whether TikTok persisted the change.
 - Defaults are 3–7 seconds between removals, a 60–120 second break every 100 and a cap of 250 per Start. Page loads add time. TikTok may still rate-limit activity.
-- During Test 10, tiktool returns to Favourites and checks the exact Posts count after each successful click. It pauses on the first mismatch. Longer sessions check after every 50 removals and at completion.
+- During Test 10, tiktool returns to Favourites and checks the exact Posts count after each successful click. If the first count differs, it reloads the page with cache bypass and checks once more before pausing. Longer sessions check after every 50 removals and at completion.
 - **Pause** keeps the queue. **Stop** ends the session. Neither undoes an in-flight click. After a restart or pause, choose **Resume**. If TikTok is on a video page, tiktool returns to the saved account profile and Favourites, then checks the exact Posts count before continuing. The count must match the expected total. An interrupted item is skipped for manual review. A completed run suggests the next queued ID when available.
 - A hidden tab, a detected slow-down warning, CAPTCHA or slider challenge pauses the run. Handle it yourself in TikTok. The extension cannot solve challenges. A changed TikTok layout can prevent detection. Stop if anything looks wrong.
 
 ## History
 
 Open **Items in this session** to see each queued URL, current result and control diagnostic. Open **History** to review the latest recorded items, including why a bookmark control was missing or unreadable. **Export CSV** includes time, account, creator, URL, result and diagnostic. Pending rows need review. Export regularly and before clearing history or uninstalling. **Clear history** deletes local entries after confirmation. There is no remote backup.
+
+### Observe a manual collect request
+
+Open an already-saved TikTok video or photo. In tiktool, open **Collect request diagnostic** and choose **Observe manual click**. Close the popup, then click the bookmark yourself once within 30 seconds. The observer sends no input and stops after the request response. Reopen tiktool to inspect the safe action/type, item-ID presence, status codes and collect state. Export History to include the observation row. Stop observation from the popup if you do not want to click.
 
 ## Follow-back
 
@@ -83,10 +87,10 @@ The reader sends read-only GETs to TikTok with the observed profile identifier, 
 | Permission | Purpose |
 | --- | --- |
 | `https://www.tiktok.com/*` | Read the signed-in profile, list windows, grid, bookmark state and warnings. Navigate and click the saved bookmark on eligible videos. |
-| `debugger` | [Chrome debugger access](https://developer.chrome.com/docs/extensions/reference/api/debugger) is broader than the TikTok host permission. The worker uses it for one bookmark click and short-lived network diagnostics on the pending TikTok video. |
+| `debugger` | [Chrome debugger access](https://developer.chrome.com/docs/extensions/reference/api/debugger) is broader than the TikTok host permission. The worker uses it for bookmark input, short-lived network diagnostics and an optional observe-only manual collect capture. |
 | `storage` | Keep settings, the session, history and latest comparison in Chrome locally. A temporary session key distinguishes browser restarts. |
 
-No companion server, analytics or external libraries. The Follow-back reader requests pages directly from TikTok in your existing session. Network diagnostics discard query strings, headers, request bodies and raw response text. Long variable path segments are redacted, and only numeric API body codes are retained. Credentials and tokens are not logged or exported. The credit link opens only when clicked. tiktool never asks for or stores passwords or login codes.
+No companion server, analytics or external libraries. The Follow-back reader requests pages directly from TikTok in your existing session. Collect diagnostics parse only allowlisted action/type/item-ID-presence request fields and safe response codes/state in memory; raw request and response text are discarded. Other network diagnostics discard query strings, headers, request bodies and raw response text. Long variable path segments are redacted. Credentials and tokens are not logged or exported. The credit link opens only when clicked. tiktool never asks for or stores passwords or login codes.
 
 ## FAQ
 
