@@ -155,15 +155,16 @@ function bookmarkInfo(id) {
   const text = item.label.toLowerCase()
   let saved = null
   let source = ''
-  if (/remove from (?:my )?favou?rites?|unsave|saved to favou?rites?/.test(text)) { saved = true; source = 'label' }
-  else if (/add to favou?rites?|save to favou?rites?|save video|bookmark this/.test(text)) { saved = false; source = 'label' }
+  const colors = item.fills.map(fill => fill.match(/^rgba?\((\d+),\s*(\d+),\s*(\d+)/)).filter(Boolean).map(rgb => rgb.slice(1).map(Number))
+  // TikTok sometimes exposes stale or mixed text such as "Add to Favourites
+  // added to Favourites". The rendered icon is the current state, so use its
+  // colour before the accessible label. White remains an explicit no-click.
+  if (colors.some(([r, g, b]) => r >= 225 && g >= 145 && b <= 120)) { saved = true; source = 'yellow fill' }
+  else if (colors.some(([r, g, b]) => r >= 235 && g >= 235 && b >= 235)) { saved = false; source = 'white fill' }
   else if (control.getAttribute('aria-pressed') === 'true' || control.getAttribute('aria-checked') === 'true') { saved = true; source = 'aria' }
   else if (control.getAttribute('aria-pressed') === 'false' || control.getAttribute('aria-checked') === 'false') { saved = false; source = 'aria' }
-  else {
-    const colors = item.fills.map(fill => fill.match(/^rgba?\((\d+),\s*(\d+),\s*(\d+)/)).filter(Boolean).map(rgb => rgb.slice(1).map(Number))
-    if (colors.some(([r, g, b]) => r >= 225 && g >= 145 && b <= 120)) { saved = true; source = 'yellow fill' }
-    else if (colors.some(([r, g, b]) => r >= 235 && g >= 235 && b >= 235)) { saved = false; source = 'white fill' }
-  }
+  else if (/remove from (?:my )?favou?rites?|unsave|saved to favou?rites?|added to favou?rites?/.test(text)) { saved = true; source = 'label' }
+  else if (/add to favou?rites?|save to favou?rites?|save video|bookmark this/.test(text)) { saved = false; source = 'label' }
   const rect = control.getBoundingClientRect()
   const diagnostic = 'route=' + currentId + ' · e2e=' + item.e2e + ' · label=' + (item.label || '(none)') + ' · state=' + (saved == null ? 'unknown' : saved ? 'saved' : 'white') + (source ? ' (' + source + ')' : '') + ' · box=' + [Math.round(rect.x), Math.round(rect.y), Math.round(rect.width), Math.round(rect.height)].join(',') + (item.fills.length ? ' · fill=' + [...new Set(item.fills)].join('|') : '')
   return {found: true, icon: control, saved, reason: saved == null ? 'Bookmark state is not recognisable' : saved ? 'Saved bookmark found' : 'Bookmark already white', diagnostic}
