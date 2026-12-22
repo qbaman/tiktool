@@ -37,6 +37,65 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   return true
 })
 
+// Keep only safe summaries of same-origin API writes during one bookmark
+// action. Never retain headers, request bodies, response text or query strings.
+const activeNetworkCaptures = new Map()
+function safeBodyCode(payload) {
+  try {
+    const text = payload.base64Encoded
+      ? new TextDecoder().decode(Uint8Array.from(atob(payload.body), char => char.charCodeAt(0)))
+      : payload.body
+    if (!text?.trim()) return {bodyState: 'empty', bodyCode: null}
+    const json = JSON.parse(text)
+    const keys = ['status_code', 'statusCode', 'code', 'ret_code', 'retCode']
+    for (const object of [json, json?.data, json?.result]) {
+      for (const key of keys) {
+        const value = object?.[key]
+        if (Number.isSafeInteger(value)) return {bodyState: 'json-code', bodyCode: value}
+        if (typeof value === 'string' && /^-?\d{1,9}$/.test(value)) return {bodyState: 'json-code', bodyCode: Number(value)}
+      }
+    }
+    return {bodyState: 'json-no-code', bodyCode: null}
+  } catch {
+    return {bodyState: 'non-json', bodyCode: null}
+  }
+}
+async function captureNetworkEvent(source, method, params) {
+  const capture = activeNetworkCaptures.get(source.tabId)
+  if (!capture) return
+  if (method === 'Network.requestWillBeSent') {
+    let url
+    try { url = new URL(params.request?.url) } catch { return }
+    if (url.origin !== 'https://www.tiktok.com' ||
+        !/^\/(?:api|aweme\/v\d+)\//.test(url.pathname)) return
+    const requestMethod = String(params.request.method || 'GET').toUpperCase()
+    if (!['POST', 'PUT', 'PATCH', 'DELETE'].includes(requestMethod) && !/(?:collect|favou?rite|bookmark|save)/i.test(url.pathname)) return
+    const path = url.pathname.split('/').map(part =>
+      /^\d{12,}$/.test(part) || /^[A-Za-z0-9_-]{32,}$/.test(part) ? ':redacted' : part).join('/')
+    capture.requests.set(params.requestId, {method: requestMethod, path, httpStatus: null,
+      bodyState: 'pending', bodyCode: null, failed: false})
+  } else {
+    const item = capture.requests.get(params.requestId)
+    if (!item) return
+    if (method === 'Network.responseReceived') item.httpStatus = params.response?.status ?? null
+    if (method === 'Network.loadingFailed') {
+      item.failed = true
+      item.bodyState = 'request-failed'
+    }
+    if (method === 'Network.loadingFinished') {
+      try {
+        Object.assign(item, safeBodyCode(await chrome.debugger.sendCommand(
+          {tabId: source.tabId}, 'Network.getResponseBody', {requestId: params.requestId})))
+      } catch {
+        item.bodyState = item.httpStatus == null ? 'response-unavailable' : 'body-unavailable'
+      }
+    }
+  }
+}
+chrome.debugger.onEvent.addListener((source, method, params) => {
+  captureNetworkEvent(source, method, params).catch(() => {})
+})
+
 // Accept only an isolated top-frame request for the pending queue entry.
 async function pressBookmark(sender, revision) {
   const tabId = sender.tab?.id
@@ -77,6 +136,14 @@ async function pressBookmark(sender, revision) {
     throw Error('Debugger attach failed · tab ' + tabId + ' · ' + (error?.message || String(error)))
   }
   try {
+    const capture = {requests: new Map()}
+    let captureError = ''
+    try {
+      await chrome.debugger.sendCommand(target, 'Network.enable')
+      activeNetworkCaptures.set(tabId, capture)
+    } catch (error) {
+      captureError = 'Network capture unavailable · ' + (error?.message || String(error))
+    }
     const locate = () => chrome.tabs.sendMessage(tabId, {action: 'locate', revision},
       {documentId: sender.documentId})
     const point = await locate()
@@ -88,16 +155,26 @@ async function pressBookmark(sender, revision) {
     await validate()
     const again = await locate()
     if (!again || again.x !== point.x || again.y !== point.y) throw Error('Bookmark moved.')
+    await chrome.debugger.sendCommand(target, 'Input.dispatchMouseEvent',
+      {type: 'mouseMoved', x: point.x, y: point.y, button: 'none', buttons: 0})
+    await new Promise(resolve => setTimeout(resolve, 180))
+    const hovered = await locate()
+    if (!hovered || hovered.x !== point.x || hovered.y !== point.y) throw Error('Bookmark moved after hover.')
     await mouse('mousePressed', 1)
     await mouse('mouseReleased', 0)
+    await new Promise(resolve => setTimeout(resolve, 3500))
+    const network = [...capture.requests.values()].map(item => ({...item}))
+    return {network, captureError}
   } finally {
+    activeNetworkCaptures.delete(tabId)
+    await chrome.debugger.sendCommand(target, 'Network.disable').catch(() => {})
     await chrome.debugger.detach(target).catch(() => {})
   }
 }
 
 chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   if (msg.action !== 'pressBookmark') return
-  pressBookmark(sender, msg.revision).then(() => reply({sent: true}),
+  pressBookmark(sender, msg.revision).then(result => reply({sent: true, ...result}),
     error => reply({error: error.message}))
   return true
 })
