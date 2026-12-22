@@ -22,3 +22,58 @@ chrome.runtime.onMessage.addListener((action, sender, reply) => {
   const {handle, count} = profile()
   reply({handle, count})
 })
+
+const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
+async function until(read, ms = 10000) {
+  const end = Date.now() + ms
+  do {
+    const result = read()
+    if (result) return result
+    await wait(200)
+  } while (Date.now() < end)
+}
+
+function warning() {
+  if (document.hidden) return 'Keep the TikTok tab visible.'
+  if (all('iframe[src*="captcha" i], [id*="captcha" i], [class*="captcha" i], [id*="verify-box"]').some(visible)
+    || /tapping too fast|slow down|too many requests|take a break|drag the slider|complete the puzzle|verify (?:that )?you.re human|captcha/i.test(document.body.innerText))
+    return 'TikTok warning or challenge. Check the tab before resuming.'
+}
+
+function grid() {
+  const posts = profile().posts
+  if (!posts || posts.closest('[aria-selected=false], [aria-pressed=false]')) return []
+  const links = all('a[href*="/video/"], a[href*="/photo/"]').filter(visible)
+  const items = new Map()
+  for (const link of links) {
+    const match = link.pathname.match(/^\/@([\w.]+)\/(video|photo)\/(\d+)\/?$/)
+    if (!match || link.origin !== location.origin || link.closest('aside, nav, [role=dialog]')) continue
+    const [, creator, kind, id] = match
+    items.set(id, {url: link.origin + link.pathname, creator, kind, id, link})
+  }
+  return [...items.values()]
+}
+
+function bookmark(id) {
+  if (location.pathname.split('/').filter(Boolean).at(-1) !== id) return {}
+  const icons = all('[data-e2e="favorite-icon"], [data-e2e="bookmark-icon"]').filter(visible)
+    .filter(n => {
+      const r = n.getBoundingClientRect()
+      return r.top >= 0 && r.bottom <= innerHeight && r.left >= 0 && r.right <= innerWidth
+    })
+  if (icons.length !== 1) return {}
+  const icon = icons[0]
+  const control = icon.closest('button, [role=button]') || icon
+  const label = control.getAttribute('aria-label') || ''
+  if (/like|follow|share|comment/i.test(label)) return {}
+  const fills = all('path, use, polygon', icon).map(n => getComputedStyle(n).fill)
+  const yellow = fills.some(fill => {
+    const rgb = fill.match(/^rgba?\((\d+), (\d+), (\d+)/)
+    return rgb && +rgb[1] >= 230 && +rgb[2] >= 165 && +rgb[3] < 110
+  })
+  const white = fills.some(fill => /^rgba?\(255, 255, 255[,)]/.test(fill))
+  if (yellow && !white && !/add to favou?rites/i.test(label) && !control.matches('[aria-pressed=false]'))
+    return {icon, saved: true}
+  if (white && !yellow) return {icon, saved: false}
+  return {}
+}
