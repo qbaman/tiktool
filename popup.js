@@ -47,7 +47,7 @@ async function render() {
   el('status').textContent = state.status
   const seconds = Math.floor(((running(state) ? Date.now() : state.updated) - state.started) / 1000)
   const pace = seconds ? Math.round(3600 * state.done / seconds) : 0
-  el('stats').textContent = state.done + ' unsaved · ' + state.skipped.length + ' skipped · ' +
+  el('stats').textContent = state.done + ' unsaved · ' + (state.skippedCount ?? state.skipped.length) + ' skipped · ' +
     Math.floor(seconds / 60) + 'm ' + seconds % 60 + 's · ' + pace + '/h'
 }
 chrome.storage.onChanged.addListener(render)
@@ -103,6 +103,12 @@ el('clear').onclick = async () => {
     return el('recent').textContent = 'Stop the session before clearing history.'
   if (!confirm('Permanently clear all history? Export your CSV first.')) return
   await chrome.storage.local.remove((await historyRows()).map(([key]) => key))
+  if (state) {
+    const {queue, item, skipped, entry, batch, ...summary} = state
+    summary.skipped = []
+    summary.skippedCount = state.skippedCount ?? skipped.length
+    await chrome.runtime.sendMessage({commit: summary, previous: state.revision})
+  }
   el('recent').textContent = 'History cleared.'
 }
 el('resume').onclick = async () => {
